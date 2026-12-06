@@ -34,6 +34,48 @@ fn lay(doc: &Document) -> DocLayout {
     layout(doc, &mut c, &LayoutOptions::default())
 }
 
+#[test]
+fn an_exact_one_point_line_after_a_table_has_its_baseline_below_the_row() {
+    use wordcraft_doc::props::{HeightRule, LineSpacing};
+
+    crate::test_fonts();
+    let mut doc = Document::from_text("Text following a table");
+    let para = doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
+    para.props.line_spacing = Some(LineSpacing::Exactly(1.0));
+    para.props.space_before = Some(0.0);
+    para.props.space_after = Some(0.0);
+    para.runs[0].props.size = Some(12.0);
+
+    let mut table = Table::new(1, 2, 240.0);
+    table.rows[0].props.height = Some(153.0);
+    table.rows[0].props.height_rule = HeightRule::Exact;
+    doc.insert_block(StoryRef::Body, &Path::top(0), Block::Table(table)).unwrap();
+
+    let layout = lay(&doc);
+    let items = &layout.pages[0].items;
+    let row_bottom = items
+        .iter()
+        .find_map(|item| match item {
+            Placed::Cell { rect, story: StoryRef::Body, table, .. } if *table == Path::top(0) => Some(rect.bottom()),
+            _ => None,
+        })
+        .expect("the table row");
+    let (top, baseline, height) = items
+        .iter()
+        .find_map(|item| match item {
+            Placed::Lines { story: StoryRef::Body, path, para, y, .. } if *path == Path::top(1) => {
+                let line = &para.lines[0];
+                Some((*y, *y + line.baseline - line.top, line.height))
+            }
+            _ => None,
+        })
+        .expect("the paragraph after the table");
+
+    assert!((top - row_bottom).abs() < 0.01, "the paragraph starts just below the table row");
+    assert!((height - 1.0).abs() < 0.01, "the paragraph keeps its exact spacing");
+    assert!((baseline - row_bottom - 0.8).abs() < 0.01, "the baseline is {baseline}, row ends at {row_bottom}");
+}
+
 /// These pagination fixtures test physical boundaries, not the host's Aptos substitution.
 /// Keep their explicit spacing local; ordinary document/layout defaults remain unchanged.
 pub(super) fn pagination_fixture_document(text: &str) -> Document {
