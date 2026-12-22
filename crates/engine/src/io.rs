@@ -174,6 +174,7 @@ fn open_encrypted_odt(bytes: &[u8], password: Option<&str>, page: &wordcraft_doc
 fn opened(doc: &mut Document) {
     doc.ensure_nonempty();
     crate::cmd::references::refresh_date_fields(doc);
+    crate::model3d::draw_missing(doc);
 }
 
 /// Parse a document from bytes; `name` gives the format by extension.
@@ -636,6 +637,35 @@ pub fn read_document(path: &std::path::Path) -> Result<Vec<u8>, String> {
         Some(bytes) if bytes.len() as u64 <= MAX_DOCUMENT => Ok(bytes),
         Some(_) => Err(format!("{}: file is larger than 2 GB", path.display())),
         None => Err(format!("{}: could not be read as a file", path.display())),
+    }
+}
+
+/// The files a file names by a path relative to its own folder (a 3D model's materials and
+/// textures), read as [`LocalImages`] reads an HTML file's pictures. The web has no folders.
+pub(crate) struct Beside {
+    #[cfg(not(target_arch = "wasm32"))]
+    folder: LocalImages,
+}
+
+impl Beside {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn new(file: &std::path::Path) -> Beside {
+        Beside { folder: LocalImages::new(file.parent().unwrap_or(std::path::Path::new(""))) }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn load(&self, name: &str) -> Option<Vec<u8>> {
+        self.folder.load(&name.replace('\\', "/")).map(|b| b.to_vec())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn new(_: &std::path::Path) -> Beside {
+        Beside {}
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn load(&self, _: &str) -> Option<Vec<u8>> {
+        None
     }
 }
 

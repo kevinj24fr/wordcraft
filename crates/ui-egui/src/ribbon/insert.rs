@@ -135,6 +135,11 @@ pub(super) fn insert(row: &mut RibbonRow<'_>, app: &mut WordApp) {
                 let _ = cx;
             },
         );
+        Button::command(CommandRef::with_params("insert.model3d", json!({})))
+            .label(crate::tl!("3D\nModels").to_string())
+            .icon(IconId::new("model3d"))
+            .arrangement(Arrangement::Stacked)
+            .show(ui);
         Stack::new().gap(Gap::Tight).show(ui, |ui, _| {
             for (key, label, id) in
                 [("icons", "Icons", "insert.icon"), ("smartArt", "Diagram", "insert.smartArt"), ("chart", "Chart", "insert.chart")]

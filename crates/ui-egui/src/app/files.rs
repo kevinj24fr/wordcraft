@@ -945,6 +945,14 @@ impl WordApp {
             };
             *placed_picture = Self::placed_in_text(&r);
             r
+        } else if file_dialogs::is_model_name(&name) {
+            self.caret_after_placed_picture(*placed_picture);
+            let r = match &data {
+                Some(d) => self.run("insert.model3d", json!({"name": name, "data": d})),
+                None => self.run("insert.model3d", json!({"path": name})),
+            };
+            *placed_picture = Self::placed_in_text(&r);
+            r
         } else if data.is_some() {
             self.run("file.open", with_data(json!({"path": name})))
         } else {

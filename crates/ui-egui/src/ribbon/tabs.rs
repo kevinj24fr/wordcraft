@@ -128,6 +128,9 @@ pub fn contextual_tabs(s: &wordcraft_engine::Session) -> Vec<&'static str> {
         tabs.push("Table Design");
         tabs.push("Table Layout");
     }
+    if wordcraft_engine::cmd::model3d::target(s).is_some() {
+        tabs.push("3D Model");
+    }
     if wordcraft_engine::cmd::objects::has_picture_format_target(s) {
         tabs.push("Picture Format");
     }

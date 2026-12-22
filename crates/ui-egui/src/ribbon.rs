@@ -25,6 +25,7 @@ pub(crate) mod insert;
 mod language;
 mod layout;
 mod mailings;
+mod model3d;
 mod picture;
 mod references;
 mod review;
@@ -56,6 +57,7 @@ pub(crate) use language::{
 pub(crate) use language::{display_name, language_list, language_name, same_language, tag_for_pack};
 use layout::layout;
 use mailings::mailings;
+use model3d::model_3d;
 use picture::picture_format;
 use references::{references, zotero};
 use review::{developer, help, review};
@@ -247,6 +249,7 @@ fn tab_body(row: &mut RibbonRow<'_>, app: &mut WordApp, tab: &str) {
         "SmartArt Design" => smart_art_design(row, app),
         "Outlining" => outlining(row, app),
         "Chart Design" => chart_design(row, app),
+        "3D Model" => model_3d(row, app),
         _ => home(row, app),
     }
 }

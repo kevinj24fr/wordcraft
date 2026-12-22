@@ -26,6 +26,7 @@ pub mod inspector;
 pub mod lists;
 pub mod mailings;
 pub mod md_source;
+pub mod model3d;
 pub mod moves;
 pub mod objects;
 pub mod options;
@@ -102,6 +103,7 @@ pub fn registry() -> Registry {
     v.extend(smart_art::specs());
     v.extend(chart::specs());
     v.extend(draw::specs());
+    v.extend(model3d::specs());
     v.extend(canvas::specs());
     v.extend(wordart::specs());
     v.extend(connectors::specs());

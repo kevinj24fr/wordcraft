@@ -57,6 +57,7 @@ static WORDCRAFT_ICONS_TABLE: &[(&str, &[u8])] = &[
     ("changeChartType", include_bytes!("../icons/changeChartType.svg")),
     ("charborder", include_bytes!("../icons/charborder.svg")),
     ("chart", include_bytes!("../icons/chart.svg")),
+    ("model3d", include_bytes!("../icons/model3d.svg")),
     ("chartData", include_bytes!("../icons/chartData.svg")),
     ("chartTitle", include_bytes!("../icons/chartTitle.svg")),
     ("wordcraft.check", include_bytes!("../icons/check.svg")),

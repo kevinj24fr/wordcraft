@@ -1968,3 +1968,67 @@ fn clicking_and_dragging_inside_a_canvas_works_on_its_members() {
     let is_box = matches!(story, StoryRef::Part(id) if h.state().session.doc.parts.get(&id).is_some_and(|p| p.kind == PartKind::TextBox));
     assert!(is_box, "the caret is in the text box's text: {story:?}");
 }
+
+/// Dragging the ball in the middle of a selected 3D model turns the model where it is, as one undo
+/// step; Escape drops the turn; and beside the ball the model is moved like any picture.
+#[test]
+fn dragging_a_3d_models_handle_turns_it() {
+    use egui::{Event, Key, Modifiers, PointerButton};
+    let boxed =
+        "v 0 0 0\nv 2 0 0\nv 2 1 0\nv 0 1 0\nv 0 0 1\nv 2 0 1\nv 2 1 1\nv 0 1 1\nf 5 6 7 8\nf 6 2 3 7\nf 8 7 3 4\nf 2 1 4 3\nf 1 5 8 4\nf 1 2 6 5\n";
+    let mut app = WordApp::new(wordcraft_engine::Session::new(Document::new()), crate::Services::default());
+    app.run("view.commentsPane", json!({"value": false})).unwrap();
+    let data = wordcraft_engine::cmd::insert::base64_encode(boxed.as_bytes());
+    app.run("insert.model3d", json!({"name": "box.obj", "data": data})).unwrap();
+    app.run("arrange.wrap", json!({"wrap": "square"})).unwrap();
+    app.run("arrange.bounds", json!({"page": 0, "x": 150, "y": 200})).unwrap();
+    assert!(crate::ribbon::contextual_tabs(&app.session).contains(&"3D Model"));
+    let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 1100.0)).build_ui_state(
+        |ui, app: &mut WordApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    h.run_steps(6);
+    let turn = |h: &mut crate::table_resize::tests::H| h.state_mut().run("model3d.state", json!({})).unwrap();
+    let rect = |h: &mut crate::table_resize::tests::H| {
+        let (pos, _) = selected(h.state()).unwrap();
+        h.state_mut().session.layout().object(&pos, 0).unwrap().rect
+    };
+    let drag = |h: &mut crate::table_resize::tests::H, from: (f32, f32), by: egui::Vec2, escape: bool| {
+        let from = crate::canvas::page_to_screen(h.state_mut(), 0, from.0, from.1).unwrap();
+        let button = |pressed, pos| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.event(Event::PointerMoved(from));
+        h.event(button(true, from));
+        h.run_steps(1);
+        for k in 1..=4 {
+            h.event(Event::PointerMoved(from + by * (k as f32 / 4.0)));
+            h.run_steps(1);
+        }
+        assert!(h.state().canvas.object_gesture().is_some());
+        if escape {
+            h.key_press(Key::Escape);
+            h.run_steps(1);
+        }
+        h.event(button(false, from + by));
+        h.run_steps(3);
+    };
+    let start = rect(&mut h);
+    let middle = (start.x + start.w / 2.0, start.y + start.h / 2.0);
+    let before = h.state().session.doc.clone();
+    drag(&mut h, middle, egui::vec2(60.0, 0.0), true);
+    assert_eq!(h.state().session.doc, before, "Escape leaves it as it was");
+    drag(&mut h, middle, egui::vec2(60.0, 0.0), false);
+    let y = turn(&mut h)["y"].as_f64().unwrap();
+    assert!(y > 5.0 && y < 90.0, "to the right: {y}");
+    let now = rect(&mut h);
+    assert!((now.x + now.w / 2.0 - middle.0).abs() < 0.1 && (now.y + now.h / 2.0 - middle.1).abs() < 0.1, "{now:?}");
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.state().session.doc, before);
+    h.run_steps(2);
+    drag(&mut h, (middle.0 - start.w * 0.35, middle.1), egui::vec2(60.0, 40.0), false);
+    assert_eq!(turn(&mut h)["y"], json!(0.0));
+    assert!(rect(&mut h).x > start.x + 10.0, "moved");
+}

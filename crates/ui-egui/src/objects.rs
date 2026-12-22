@@ -49,6 +49,8 @@ use wordcraft_layout::hit::ObjectHit;
 
 use crate::WordApp;
 
+mod model;
+
 /// The band along a text box's border that grabs the box rather than its text, screen points.
 const EDGE: f32 = 5.0;
 /// How opaque the drag preview of an object's pixels is (0–1).
@@ -128,6 +130,8 @@ pub(crate) struct ObjectGesture {
     /// Moving an In Line with Text object: where it lands.
     drop_at: Option<Drop>,
     preview: Option<Preview>,
+    /// A 3D model is turned, not moved.
+    orbit: Option<model::Orbit>,
 }
 
 /// The connection sites of the shapes near a dragged connector end: each a screen point, and whether it is the
@@ -490,6 +494,7 @@ impl ObjectGesture {
             last_at: (Pos2::ZERO, false),
             drop_at: None,
             preview: None,
+            orbit: None,
         }
     }
 
@@ -526,6 +531,13 @@ impl ObjectGesture {
         if app.canvas.link_from.is_some() {
             link_click(app, layout, body, at);
             return Some(Self::inert());
+        }
+        if !mods.cmd
+            && !mods.shift
+            && let Some(object) = model::at_handle(app, layout, body, at)
+            && let Some(orbit) = model::Orbit::start(app, body, &object)
+        {
+            return Some(Self { orbit: Some(orbit), ..Self::start(body, object, at)? });
         }
         let front = grab_at(app, layout, body, at);
         let on_selected = front.as_ref().is_some_and(|o| selected(app).is_some_and(|(pos, _)| pos == o.pos()));
@@ -620,6 +632,13 @@ impl ObjectGesture {
     /// point under it across pages, snapped to the alignment guides (Alt: freely).
     pub(crate) fn drag(&mut self, app: &mut WordApp, layout: &DocLayout, body: &PageBody, p: &ToolPointer, cx: &mut ToolContext) {
         let Some(object) = self.object.clone() else { return };
+        if let Some(orbit) = &mut self.orbit {
+            if let Some(drawn) = orbit.drag(p.pos - self.press) {
+                self.preview = Some(drawn);
+                self.moved = true;
+            }
+            return;
+        }
         if self.pending_behind {
             let pos = object.pos();
             let end = Pos { off: pos.off + OBJ.len_utf8(), ..pos.clone() };
@@ -698,6 +717,12 @@ impl ObjectGesture {
     /// The button went up. Commits a move as one command; false for a press on a Behind Text
     /// object that never became a drag, which is a click on the text under it.
     pub(crate) fn release(mut self, app: &mut WordApp, layout: &DocLayout, body: &PageBody, p: &ToolPointer, cx: &mut ToolContext) -> bool {
+        if let Some(orbit) = self.orbit.take() {
+            if self.moved {
+                let _ = app.run("model3d.turn", json!({"right": orbit.right, "down": orbit.down}));
+            }
+            return true;
+        }
         if self.pending_behind {
             // No drag threshold was crossed: let the text click finish normally.
             app.canvas.cancel_text_drag();
@@ -720,6 +745,16 @@ impl ObjectGesture {
     /// In Line with Text object. The snap lines are the host's to draw.
     pub(crate) fn paint(&self, app: &WordApp, draw: &Draw, body: &PageBody) {
         let Some(object) = self.object.as_ref().filter(|_| self.moved) else { return };
+        if let (Some(orbit), Some(pv), Some(ctx), Some(pp)) = (&self.orbit, &self.preview, app.ctx.as_ref(), placed(body, self.page)) {
+            let ((w, h), r) = (orbit.size, self.start);
+            let turned = wordcraft_geom::Rect::new(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h);
+            let spin = egui::emath::Rot2::from_angle(object.spin.deg.to_radians());
+            let s = screen_rect(pp, turned);
+            let corners = [s.left_top(), s.right_top(), s.right_bottom(), s.left_bottom()].map(|p| s.center() + spin * (p - s.center()));
+            let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            draw.texture_quad(corners, pv.texture_id(ctx, "model-turn"), uv);
+            return;
+        }
         if let (Some(pv), Some(ctx)) = (&self.preview, app.ctx.as_ref())
             && let Some(pp) = placed(body, self.to_page)
         {
@@ -745,6 +780,9 @@ impl ObjectGesture {
 
     /// The pointer over an object (not a handle of the frame, which is the box's): its cursor.
     pub(crate) fn cursor(app: &WordApp, layout: &DocLayout, body: &PageBody, at: Pos2, mods: Mods) -> Option<Cursor> {
+        if model::at_handle(app, layout, body, at).is_some() {
+            return Some(Cursor::from(CursorIcon::Grab));
+        }
         let o = grab_at(app, layout, body, at)?;
         let (pp, x, y) = page_at(body, layout, at)?;
         let in_member_text = o.member.is_some() && in_text(&o, x, y, edge_of(pp));
@@ -1192,6 +1230,11 @@ pub(crate) fn show(app: &mut WordApp, ui: &mut Ui, layout: &DocLayout, body: &Pa
         tbox = tbox.line(LineLook::new(pp.to_doc(view, pt(a.0, a.1)), pp.to_doc(view, pt(b.0, b.1))).ends(LineEnds::Free));
     }
     let out = tbox.show_at(ui, body.rect);
+    if out.held.is_none()
+        && let Some((_, at)) = model::handle(app, layout, body)
+    {
+        model::TurnHandle::new(tl!("Turn the 3D model").to_string(), at).show_at(ui, body.rect);
+    }
     app.canvas.frame_held = out.held.is_some();
     // The object's pixels follow the turn handle live (a text box's text does not turn with its frame yet, so it
     // keeps the outline until the release). The release and Escape end the preview.

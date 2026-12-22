@@ -1695,3 +1695,17 @@ fn in_the_browser_an_embedded_download_never_holds_up_closing_the_document() {
     assert!(a.closing.is_none(), "the Close ran once the document's save finished");
     assert!(!a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).contains("Unsaved words."));
 }
+
+/// Insert › 3D Models asks for a model and puts it in the document, selected, so its tab comes up.
+#[test]
+fn a_picked_3d_model_is_inserted_and_selected() {
+    let dir = scratch("model3d");
+    let file = dir.join("t.obj");
+    std::fs::write(&file, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+    let (mut a, files) = async_app();
+    a.run("insert.model3d", json!({})).unwrap();
+    answer(&files, Some(&file.to_string_lossy()));
+    a.poll_file_dialog().unwrap().unwrap();
+    assert!(wordcraft_engine::cmd::model3d::target(&a.session).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}

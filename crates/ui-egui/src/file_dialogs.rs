@@ -24,6 +24,9 @@ const MAX_FONTS_PER_PICK: usize = 2000;
 
 /// Picture suffixes shared by native/web choosers, drop dispatch and copied-file paste.
 pub const PICTURES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "wmf", "emf"];
+/// 3D model suffixes, for the chooser and dropped files. A dropped `.obj` brings its materials along
+/// from beside it.
+const MODELS: &[&str] = &["glb", "gltf", "obj", "stl", "ply", "fbx", "3mf"];
 const DOCUMENTS: &[&str] =
     &["docx", "docm", "dotx", "dotm", "doc", "dot", "odt", "ott", "fodt", "rtf", "txt", "md", "html", "htm", "mht", "mhtml", "tex", "json", "xml"];
 
@@ -32,6 +35,7 @@ const DOCUMENTS: &[&str] =
 pub fn open_filters(purpose: &str) -> &'static [(&'static str, &'static [&'static str])] {
     match purpose {
         "picture" => &[("Pictures", PICTURES)],
+        "model3d" => &[("3D models", MODELS)],
         "font" => &[("Fonts", wordcraft_fonts::FONT_FILE_EXTS)],
         "sources" => &[("Word sources", &["xml"]), ("All files", &["*"])],
         "recipients" => &[("Recipient lists", wordcraft_engine::cmd::mailings::RECIPIENT_EXTENSIONS), ("All files", &["*"])],
@@ -42,6 +46,11 @@ pub fn open_filters(purpose: &str) -> &'static [(&'static str, &'static [&'stati
 /// Whether a file name has a picture suffix offered by the Insert/Change Picture chooser.
 pub(crate) fn is_picture_name(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, ext)| PICTURES.iter().any(|known| known.eq_ignore_ascii_case(ext)))
+}
+
+/// Whether a file name has the suffix of a 3D model.
+pub(crate) fn is_model_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| MODELS.iter().any(|known| known.eq_ignore_ascii_case(ext)))
 }
 
 /// `request` with the file types `open_filters` offers for `purpose`.
@@ -120,6 +129,8 @@ pub(crate) enum AfterPick {
     OpenDocument { document: u64 },
     /// Insert the picked picture, or replace the pending Change Picture target.
     Picture,
+    /// Insert the picked 3D model, if the window still shows `document`.
+    Model { document: u64 },
     /// Insert the contents of the picked file at the caret.
     #[cfg(not(target_arch = "wasm32"))]
     Object { document: u64 },
@@ -388,6 +399,7 @@ impl WordApp {
                         r
                     }
                     AfterPick::Picture => self.insert_or_change_picture(json!({"data": data})),
+                    AfterPick::Model { document } => self.insert_picked_model(document, json!({"name": name, "data": data})),
                     AfterPick::Recipients => self.load_recipients(json!({"path": name, "data": data})),
                     _ => Err("this kind of pick answers with a path".into()),
                 }
@@ -449,6 +461,10 @@ impl WordApp {
                     return Ok(json!({"cancelled": true}));
                 };
                 self.insert_or_change_picture(json!({"path": path}))
+            }
+            AfterPick::Model { document } => {
+                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
+                self.insert_picked_model(document, json!({"path": path}))
             }
             #[cfg(not(target_arch = "wasm32"))]
             AfterPick::Object { document } => {
@@ -854,6 +870,22 @@ impl WordApp {
     pub(crate) fn pick_picture(&mut self) {
         let req = with_open_filters(PickRequest::open("picture"), "picture");
         let _ = self.ask_file(req, AfterPick::Picture);
+    }
+
+    /// Insert › 3D Models: ask for a model.
+    pub(crate) fn pick_model(&mut self) {
+        let req = with_open_filters(PickRequest::open("model3d"), "model3d");
+        let _ = self.ask_file(req, AfterPick::Model { document: self.session.document_id() });
+    }
+
+    fn insert_picked_model(&mut self, document: u64, params: Value) -> Result<Value, String> {
+        self.canvas.focus_page_after_pass();
+        if document != self.session.document_id() {
+            let error = tl!("The document changed while the file dialog was open.").to_string();
+            self.status(error.clone());
+            return Err(error);
+        }
+        self.run("insert.model3d", params)
     }
 
     #[cfg(not(target_arch = "wasm32"))]

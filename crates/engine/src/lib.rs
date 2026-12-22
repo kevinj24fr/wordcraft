@@ -18,6 +18,7 @@ pub mod keymap;
 pub(crate) mod locale;
 pub mod malloc_tuning;
 pub mod math_gallery;
+pub mod model3d;
 pub mod normal_template;
 pub mod packs;
 pub(crate) mod prefs;

@@ -125,7 +125,7 @@ impl WordApp {
         if let (Ok(_), Some(name)) = (&r, applied) {
             push_recent_font(&mut self.ui.font_picker.recent, &name);
         }
-        if matches!(id, "insert.picture" | "insert.icon") {
+        if matches!(id, "insert.picture" | "insert.icon" | "insert.model3d") {
             self.select_inserted_picture(&r);
         }
         // User proofing opens the persistent task pane; scripts keep structured results.
@@ -726,6 +726,7 @@ impl WordApp {
                 "exportPng" => self.export_dialog("png"),
                 "saveEmbedded" => self.save_embedded_dialog(req.get("part").and_then(Value::as_str)),
                 "insertPicture" => self.pick_picture(),
+                "insertModel3d" => self.pick_model(),
                 "addFont" => self.pick_font(),
                 "loadSystemFonts" => self.load_system_fonts(),
                 "print" => {

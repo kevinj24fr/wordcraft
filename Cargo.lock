@@ -1947,6 +1947,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-mesh"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=c09cc994ba803972cbf7ae7f0c911035a6f43ce4#c09cc994ba803972cbf7ae7f0c911035a6f43ce4"
+dependencies = [
+ "craft-opc",
+ "craft-xml",
+ "craft-zip",
+ "rayon",
+ "serde_json",
+ "zlib-rs",
+]
+
+[[package]]
 name = "craft-metadata"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=c09cc994ba803972cbf7ae7f0c911035a6f43ce4#c09cc994ba803972cbf7ae7f0c911035a6f43ce4"
@@ -2226,6 +2239,14 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "craft-raster3d"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=c09cc994ba803972cbf7ae7f0c911035a6f43ce4#c09cc994ba803972cbf7ae7f0c911035a6f43ce4"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -9034,9 +9055,12 @@ dependencies = [
  "craft-font-catalog",
  "craft-font-store",
  "craft-keymap",
+ "craft-mesh",
  "craft-mime",
  "craft-proof",
+ "craft-raster3d",
  "craft-ssip",
+ "craft-xml",
  "craft-zip",
  "encoding_rs",
  "getrandom 0.3.4",

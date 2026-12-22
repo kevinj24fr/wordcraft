@@ -445,6 +445,8 @@ Outlining|Outline Tools|Show Level|outline.showLevel
 Outlining|Outline Tools|Show Text Formatting|outline.showFormatting
 Outlining|Outline Tools|Show First Line Only|outline.firstLineOnly
 Outlining|Close|Close Outline View|outline.close
+3D Model|Adjust|Reset 3D Model|model3d.reset
+3D Model|3D Model Views|3D Model Views|model3d.view
 Picture Format|Adjust|Remove Background|picture.removeBackground
 Picture Format|Adjust|Corrections|picture.corrections
 Picture Format|Adjust|Color|picture.color
@@ -549,7 +551,6 @@ Tools|Views|Full Screen View|view.fullScreenView
 pub const HEADLESS: &str = "\
 tools.dictate|no|os|speech recognition service
 insert.onlinePicture|no|os|online image search service
-insert.model3d|no|engine-gap|3-D model files could be inserted by a command
 insert.screenshot|no|os|screen capture of other windows
 addins.get|no|os|add-in store service
 insert.video|no|os|online video service

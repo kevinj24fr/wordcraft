@@ -20,6 +20,7 @@ mod specs;
 mod typing;
 
 pub use autocorrect::{AUTOCORRECT, AutoCap, AutoCorrectPrefs, lenient_autocorrect};
+pub(crate) use compare::for_each_para;
 #[cfg(test)]
 use compare::{Op, collapse_noise_matches, lcs_len, lcs_ops, token_borrowing_stats};
 pub use specs::specs;

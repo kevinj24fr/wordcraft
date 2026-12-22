@@ -267,6 +267,7 @@ fn controls(tab: &str) -> Vec<Control> {
             m("Table", "insert.table"),
             c("Pictures", "insert.picture"),
             m("Shapes", "insert.shape"),
+            c("3D\nModels", "insert.model3d"),
             c("Icons", "insert.icon"),
             c("Diagram", "insert.smartArt"),
             c("Chart", "insert.chart"),
