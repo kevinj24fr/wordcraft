@@ -1,5 +1,6 @@
 //! Create Subdocument: a heading and what is under it move into a file of their own beside the
-//! master document, and a link takes their place.
+//! master document, and a link takes their place. Merge Subdocuments does the same with chapters
+//! that have files already, brought in first.
 //!
 //! Every chapter is made before a file is written, and every file is written before the document
 //! changes: when anything fails, the document is as it was and the files made are removed again.
@@ -17,7 +18,7 @@ use wordcraft_layout::outline::{self as ol, BODY};
 use super::super::references::FieldCode;
 use super::super::sel_result;
 use super::super::tools::{for_each_para, prune_deleted_story_parts, story_refs};
-use super::{link_to, shown};
+use super::{link_to, links, resolve, selected, shown};
 use crate::{CmdError, CmdResult, Selection, Session};
 
 /// The longest file name made from a heading, in characters, without its extension.
@@ -46,29 +47,13 @@ struct Range {
 }
 
 pub(super) fn create(s: &mut Session, v: &Value) -> CmdResult {
-    let folder = s.path.as_deref().and_then(|p| std::path::absolute(p).ok()).and_then(|p| p.parent().map(Path::to_path_buf));
-    let folder = folder.ok_or_else(|| CmdError::Failed("the document has no folder to save subdocuments in".into()))?;
     let ranges = picked(s, v)?;
-    for r in &ranges {
-        check_whole(&s.doc, *r)?;
-    }
-    let crossing = crossing_references(&s.doc, &ranges);
-    let chapters: Vec<(String, Document)> = ranges.iter().map(|r| (heading(&s.doc, r.first), chapter(&s.doc, *r))).collect();
-    let files = write_all(&folder, &chapters)?;
-    let master = s.path.as_deref().and_then(|p| std::path::absolute(p).ok());
-    // From the last one up, so the blocks before it keep their places.
-    for (r, path) in ranges.iter().zip(&files).rev() {
-        put_link(&mut s.doc, *r, link_to(path, master.as_deref()))?;
-    }
-    if let Some(r) = ranges.first() {
-        s.sel = Selection::caret(s.doc.clamp(&Pos::body(r.first, 0)));
-    }
+    let names: Vec<String> = ranges.iter().map(|r| heading(&s.doc, r.first)).collect();
+    let (files, crossing) = split_off(s, &ranges, &names)?;
     s.status = match (files.len(), crossing) {
         (1, 0) => "The subdocument was saved beside this document.".into(),
         (n, 0) => format!("{n} subdocuments were saved beside this document."),
-        (n, c) => {
-            format!("Subdocuments saved: {n}. Cross-references that now lead to another file: {c}.")
-        }
+        (n, c) => format!("Subdocuments saved: {n}. Cross-references that now lead to another file: {c}."),
     };
     let mut out = sel_result(s)?;
     if let Some(o) = out.as_object_mut() {
@@ -76,6 +61,57 @@ pub(super) fn create(s: &mut Session, v: &Value) -> CmdResult {
         o.insert("crossReferences".into(), json!(crossing));
     }
     Ok(out)
+}
+
+/// Make one new file of the subdocuments linked in the selection, as this document shows them,
+/// with what is between them. Their own files stay as they are.
+pub(super) fn merge(s: &mut Session, v: &Value) -> CmdResult {
+    let index = |key: &str| v.get(key).and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok());
+    let range = index("first").zip(index("last")).or_else(|| selected(s));
+    let mut picked = links(&s.doc);
+    picked.retain(|(i, _)| range.is_some_and(|(a, b)| (a..=b).contains(i)));
+    let (Some((first, target)), Some((last, _)), true) = (picked.first().cloned(), picked.last().cloned(), picked.len() > 1) else {
+        return Err(CmdError::Failed("select two or more subdocuments to merge".into()));
+    };
+    let name = resolve(s, &target).and_then(|p| p.file_stem().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+    let count = picked.len();
+    let after = s.doc.body.len().saturating_sub(last + 1);
+    super::bring_in(s, picked)?;
+    let whole = Range { first, end: s.doc.body.len().saturating_sub(after) };
+    let (files, crossing) = split_off(s, &[whole], &[name])?;
+    s.status = format!("{count} subdocuments were merged into a new file. Their own files were kept.");
+    let mut out = sel_result(s)?;
+    if let Some(o) = out.as_object_mut() {
+        o.insert("merged".into(), json!(count));
+        o.insert("created".into(), json!(files));
+        o.insert("crossReferences".into(), json!(crossing));
+    }
+    Ok(out)
+}
+
+/// Move each of `ranges` into a new file beside the document, named after the one of `names`, and
+/// put a link in its place. Returns the files, and how many references now lead to another one.
+fn split_off(s: &mut Session, ranges: &[Range], names: &[String]) -> Result<(Vec<PathBuf>, usize), CmdError> {
+    let master = s.path.as_deref().and_then(|p| std::path::absolute(p).ok());
+    let folder = master.as_deref().and_then(Path::parent);
+    let folder = folder.ok_or_else(|| CmdError::Failed("the document has no folder to save subdocuments in".into()))?;
+    for r in ranges {
+        check_whole(&s.doc, *r)?;
+    }
+    let crossing = crossing_references(&s.doc, ranges);
+    let chapters: Vec<(String, Document)> = ranges.iter().zip(names).map(|(r, name)| (name.clone(), chapter(&s.doc, *r))).collect();
+    let files = write_all(folder, &chapters)?;
+    // From the last one up, so the blocks before it keep their places.
+    for (r, path) in ranges.iter().zip(&files).rev() {
+        if let Err(e) = put_link(&mut s.doc, *r, link_to(path, master.as_deref())) {
+            crate::io::remove_made(&files);
+            return Err(e);
+        }
+    }
+    if let Some(r) = ranges.first() {
+        s.sel = Selection::caret(s.doc.clamp(&Pos::body(r.first, 0)));
+    }
+    Ok((files, crossing))
 }
 
 /// The headings to split at: every one of `level`, else `block`, else those selected at the level
@@ -288,11 +324,11 @@ pub(super) fn drop_comments(doc: &mut Document, mut ids: HashSet<u32>) {
     }
 }
 
-/// Save `chapters` in `folder`, each under a name made from its heading that no file has yet.
+/// Save `chapters` in `folder`, each under a name made from the one given that no file has yet.
 fn write_all(folder: &Path, chapters: &[(String, Document)]) -> Result<Vec<PathBuf>, CmdError> {
     let mut files: Vec<PathBuf> = Vec::new();
-    for (heading, doc) in chapters {
-        match crate::io::save_new(folder, &file_stem(heading), "docx", doc) {
+    for (name, doc) in chapters {
+        match crate::io::save_new(folder, &file_stem(name), "docx", doc) {
             Ok(path) => files.push(path),
             Err(e) => {
                 crate::io::remove_made(&files);

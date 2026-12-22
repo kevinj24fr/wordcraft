@@ -219,3 +219,36 @@ fn it_is_refused_where_chapters_could_not_be_kept() {
     s.path = Some(f.0.join("Nowhere/Book.docx"));
     refused(&mut s, "a folder that is gone");
 }
+
+/// Merged chapters read in the book as they did apart, notes and sections too, in one new file;
+/// the files they came from are not touched.
+#[test]
+fn merged_subdocuments_read_the_same_and_keep_their_old_files() {
+    let f = Folder::new("merge");
+    let mut s = long(&f);
+    at(&mut s, (6, 4), (6, 4));
+    s.run("references.footnote", &json!({"text": "note two"})).unwrap();
+    let wide = SectionProps { landscape: true, page_w: 792.0, page_h: 612.0, ..Default::default() };
+    s.doc.para_mut(StoryRef::Body, &DocPath::top(4)).unwrap().section = Some(Box::new(wide));
+    s.run("master.create", &json!({"level": 1})).unwrap();
+    let read = |s: &mut Session| {
+        s.run("master.show", &json!({})).unwrap();
+        let lines: Vec<String> = text(s).iter().map(|t| t.replace(wordcraft_doc::para::OBJ, "")).filter(|t| !t.is_empty()).collect();
+        let two = s.doc.body.iter().position(|b| b.as_para().is_some_and(|p| p.plain_text().contains("Text two"))).unwrap();
+        let wide: Vec<bool> = s.doc.sections().iter().map(|(_, p)| p.landscape).collect();
+        let out = (lines, wide, s.doc.section_index_of(two));
+        s.run("edit.undo", &json!({})).unwrap();
+        out
+    };
+    let (apart, old) = (read(&mut s), ["One.docx", "Two.docx"].map(|n| std::fs::read(f.0.join(n)).unwrap()));
+    at(&mut s, (1, 0), (1, 0));
+    assert!(s.run("master.merge", &json!({})).is_err(), "one is not enough");
+    at(&mut s, (1, 0), (2, 0));
+    s.run("master.merge", &json!({})).unwrap();
+    assert_eq!(targets(&s), ["One%202.docx"]);
+    assert_eq!(read(&mut s), apart);
+    assert_eq!(["One.docx", "Two.docx"].map(|n| std::fs::read(f.0.join(n)).unwrap()), old);
+    assert!(s.doc.parts.values().all(|p| p.kind != PartKind::Footnote), "the note went with its chapter");
+    s.run("edit.undo", &json!({})).unwrap();
+    assert_eq!(targets(&s), ["One.docx", "Two.docx"]);
+}

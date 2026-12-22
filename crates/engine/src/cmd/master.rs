@@ -30,6 +30,9 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("master.create", "Create Subdocument", "Outlining › Master Document", create::create)
             .params(r#"{"level"?: 1-9 (every heading of that level), "block"?: body paragraph index of one heading (default: the selected headings, else the one the caret is under)}; each becomes a new file beside the document"#)
             .when(create::why_not),
+        CommandSpec::new("master.merge", "Merge Subdocuments", "Outlining › Master Document", create::merge)
+            .params(r#"{"first"?: body paragraph index, "last"?: body paragraph index (default: the selection)}; the subdocuments linked there, and what is between them, become one new file; the old files stay"#)
+            .when(|s| create::why_not(s).or_else(|| (links(&s.doc).len() < 2).then_some("the document doesn't have two subdocuments to merge"))),
         CommandSpec::new("master.insert", "Insert Subdocument", "Outlining › Master Document", insert)
             .params(r#"{"path": string (a document; linked, not copied)}"#),
         CommandSpec::new("master.unlink", "Unlink Subdocument", "Outlining › Master Document", unlink)
@@ -383,16 +386,31 @@ fn unlink(s: &mut Session, v: &Value) -> CmdResult {
     if let Some(block) = v.get("block").and_then(Value::as_u64) {
         picked.retain(|(b, _)| u64::try_from(*b) == Ok(block));
     } else if !p::bool(v, "all").unwrap_or(false) {
-        let (a, b) = s.sel.ordered();
-        let top = |q: &Pos| (q.story == StoryRef::Body).then(|| q.path.0.first().copied()).flatten().map(|i| i as usize);
-        let range = top(&a).zip(top(&b));
+        let range = selected(s);
         picked.retain(|(i, _)| range.is_some_and(|(a, b)| (a..=b).contains(i)));
     }
     if picked.is_empty() {
         return Err(CmdError::Failed("select a subdocument to unlink".into()));
     }
+    let count = picked.len();
+    bring_in(s, picked)?;
+    let mut out = sel_result(s)?;
+    if let Some(o) = out.as_object_mut() {
+        o.insert("unlinked".into(), json!(count));
+    }
+    Ok(out)
+}
+
+/// The body blocks the selection reaches from and to.
+fn selected(s: &Session) -> Option<(usize, usize)> {
+    let (a, b) = s.sel.ordered();
+    let top = |q: &Pos| (q.story == StoryRef::Body).then(|| q.path.0.first().copied()).flatten().map(|i| i as usize);
+    top(&a).zip(top(&b))
+}
+
+/// Put the content of the subdocuments `picked` links in the place of their links.
+fn bring_in(s: &mut Session, picked: Vec<(usize, String)>) -> Result<(), CmdError> {
     let chapters = read_chapters(s, picked)?;
-    let count = chapters.len();
     // From the last one up, so the blocks before it keep their places.
     for (block, _, doc) in chapters.into_iter().rev() {
         let frag = brought_in(s, doc)?;
@@ -401,11 +419,7 @@ fn unlink(s: &mut Session, v: &Value) -> CmdResult {
         s.doc.insert_fragment(&at, &frag)?;
         s.sel = Selection::caret(Pos::body(block, 0));
     }
-    let mut out = sel_result(s)?;
-    if let Some(o) = out.as_object_mut() {
-        o.insert("unlinked".into(), json!(count));
-    }
-    Ok(out)
+    Ok(())
 }
 
 /// A chapter at `from` may be a master document too, its links relative to its own folder: name

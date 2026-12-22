@@ -448,6 +448,7 @@ Outlining|Master Document|Show Subdocuments|master.show
 Outlining|Master Document|Hide Subdocuments|master.hide
 Outlining|Master Document|Create Subdocument|master.create
 Outlining|Master Document|Insert Subdocument|master.insert
+Outlining|Master Document|Merge Subdocuments|master.merge
 Outlining|Master Document|Unlink Subdocument|master.unlink
 Outlining|Close|Close Outline View|outline.close
 Picture Format|Adjust|Remove Background|picture.removeBackground

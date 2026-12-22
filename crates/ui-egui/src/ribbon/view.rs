@@ -279,6 +279,11 @@ pub(super) fn outlining(row: &mut RibbonRow<'_>, app: &mut WordApp) {
                 .icon(IconId::new("link"))
                 .arrangement(Arrangement::Stacked)
                 .show(ui);
+            Button::command(CommandRef::new("master.merge"))
+                .label(tl!("Merge\nSubdocuments").to_string())
+                .icon(IconId::new("merge"))
+                .arrangement(Arrangement::Stacked)
+                .show(ui);
             Button::command(CommandRef::new("master.unlink"))
                 .label(tl!("Unlink\nSubdocument").to_string())
                 .icon(IconId::new("textBoxUnlink"))
