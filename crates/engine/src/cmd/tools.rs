@@ -22,7 +22,7 @@ mod typing;
 pub use autocorrect::{AUTOCORRECT, AutoCap, AutoCorrectPrefs, lenient_autocorrect};
 #[cfg(test)]
 use compare::{Op, collapse_noise_matches, lcs_len, lcs_ops, token_borrowing_stats};
-pub(crate) use compare::{prune_deleted_story_parts, story_refs};
+pub(crate) use compare::{for_each_para, prune_deleted_story_parts, story_refs};
 pub use specs::specs;
 pub use typing::{INITIAL_CAPS_EXCEPTIONS, autocorrect, autocorrect_word, emphasis_autoformat, has_emphasis};
 pub(crate) use typing::{is_turkic, lower_char, upper_char};

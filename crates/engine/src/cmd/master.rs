@@ -11,11 +11,14 @@
 //! and only a local one: its path comes from the document (see [`local_path`]).
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 use wordcraft_doc::control::{ControlEvent, control_events, pair_events};
+use wordcraft_doc::edit::Fragment;
+use wordcraft_doc::numbering::{Level, Numbering};
 use wordcraft_doc::{Block, ContentControl, ControlKind, ControlLock, Document, InlineObject, Paragraph, Path as DocPath, Pos, StoryRef};
 
 use super::sel_result;
@@ -24,6 +27,9 @@ use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
+        CommandSpec::new("master.create", "Create Subdocument", "Outlining › Master Document", create::create)
+            .params(r#"{"level"?: 1-9 (every heading of that level), "block"?: body paragraph index of one heading (default: the selected headings, else the one the caret is under)}; each becomes a new file beside the document"#)
+            .when(create::why_not),
         CommandSpec::new("master.insert", "Insert Subdocument", "Outlining › Master Document", insert)
             .params(r#"{"path": string (a document; linked, not copied)}"#),
         CommandSpec::new("master.unlink", "Unlink Subdocument", "Outlining › Master Document", unlink)
@@ -130,7 +136,7 @@ pub fn with_links(doc: &Document) -> Cow<'_, Document> {
             }
         }
     }
-    out.comments.retain(|id, _| !comments.contains(id));
+    create::drop_comments(&mut out, comments);
     super::tools::prune_deleted_story_parts(&mut out, notes, boxes);
     Cow::Owned(out)
 }
@@ -189,7 +195,8 @@ fn show(s: &mut Session, v: &Value) -> CmdResult {
         let at = p.text.match_indices(wordcraft_doc::para::OBJ).nth(k).map_or(0, |(i, _)| i);
         let alone = p.section.is_none() && p.text.len() == wordcraft_doc::para::OBJ.len_utf8();
         let link = Link { target, text, kept_at: (!alone).then_some(at) };
-        let mut blocks = adopted(s, doc)?;
+        let frag = brought_in(s, doc)?;
+        let mut blocks = s.doc.adopt_fragment(&frag);
         frame(&mut blocks, &link)?;
         if alone {
             s.doc.body.remove(block);
@@ -206,13 +213,46 @@ fn show(s: &mut Session, v: &Value) -> CmdResult {
     Ok(out)
 }
 
-/// The blocks of chapter `doc`, with what they refer to brought into this document.
-fn adopted(s: &mut Session, doc: Document) -> Result<Vec<Block>, CmdError> {
+/// Chapter `doc`, with what it refers to brought into this document.
+fn brought_in(s: &mut Session, doc: Document) -> Result<Fragment, CmdError> {
+    let own = s.doc.numbering.clone();
     let mut frag = s.doc.adopt(doc);
     frag.record_radio_origin(0);
     s.remap_pasted_radio_forms(&mut frag)?;
     super::paste::unlink_sections(&mut frag.blocks);
-    Ok(s.doc.adopt_fragment(&frag))
+    continue_heading_numbers(&own, &s.doc.numbering, &mut frag.blocks);
+    Ok(frag)
+}
+
+/// Number a chapter's headings on from those before it: where it numbers them with a list the book
+/// had too (`own`), the book's is used, not the copy that came with the chapter. Other lists start
+/// anew in each chapter.
+fn continue_heading_numbers(own: &Numbering, all: &Numbering, blocks: &mut [Block]) {
+    let list = |of: &Numbering, id: u32| {
+        let num = of.nums.iter().find(|n| n.id == id)?;
+        let numbers = of.abstracts.iter().find(|a| a.id == num.abstract_id)?;
+        // By the levels headings use, and what a reader sees of them: a save fills in the rest.
+        let seen = |(i, l): (usize, &Level)| Some((i, l.style.clone()?, l.format, l.text.clone(), l.start));
+        let levels: Vec<_> = numbers.levels.iter().enumerate().filter_map(seen).collect();
+        (!levels.is_empty()).then(|| (levels, num.start_overrides.clone(), num.level_overrides.clone()))
+    };
+    let mut same: BTreeMap<u32, Option<u32>> = BTreeMap::new();
+    let mut find = |id: u32| {
+        *same.entry(id).or_insert_with(|| {
+            let came = list(all, id)?;
+            own.nums.iter().map(|n| n.id).find(|n| list(own, *n).as_ref() == Some(&came))
+        })
+    };
+    for b in blocks {
+        super::paste::each_para(b, 0, &mut |p| {
+            if let Some(n) = p.props.numbering.as_mut()
+                && let Some(ours) = find(n.num)
+            {
+                n.num = ours;
+                p.touch();
+            }
+        });
+    }
 }
 
 /// Put the control that keeps `link` around a chapter's `blocks`.
@@ -355,10 +395,7 @@ fn unlink(s: &mut Session, v: &Value) -> CmdResult {
     let count = chapters.len();
     // From the last one up, so the blocks before it keep their places.
     for (block, _, doc) in chapters.into_iter().rev() {
-        let mut frag = s.doc.adopt(doc);
-        frag.record_radio_origin(0);
-        s.remap_pasted_radio_forms(&mut frag)?;
-        super::paste::unlink_sections(&mut frag.blocks);
+        let frag = brought_in(s, doc)?;
         let end = s.doc.body.get(block).and_then(|b| b.as_para()).map_or(0, |q| q.text.len());
         let at = s.doc.delete_range(&Pos::body(block, 0), &Pos::body(block, end))?;
         s.doc.insert_fragment(&at, &frag)?;
@@ -387,5 +424,6 @@ fn relink(doc: &mut Document, from: &Path, into: Option<&Path>) {
     }
 }
 
+mod create;
 #[cfg(test)]
 mod tests;

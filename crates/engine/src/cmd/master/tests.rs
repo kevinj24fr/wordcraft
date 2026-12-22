@@ -5,10 +5,10 @@ use wordcraft_doc::para_block;
 use super::*;
 
 /// A folder for one test, removed when it is dropped.
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new(tag: &str) -> Folder {
+    pub(super) fn new(tag: &str) -> Folder {
         let dir = std::env::temp_dir().join(format!("wordcraft-master-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Part 1")).unwrap();
@@ -36,18 +36,18 @@ impl Drop for Folder {
 }
 
 /// A session on a book saved in `f`, with the text `text`.
-fn book(f: &Folder, text: &str) -> Session {
+pub(super) fn book(f: &Folder, text: &str) -> Session {
     let mut s = Session::new(Document::from_text(text));
     s.path = Some(f.0.join("Book.docx"));
     s.sel = Selection::caret(s.doc.clamp(&Pos::body(usize::MAX, usize::MAX)));
     s
 }
 
-fn text(s: &Session) -> Vec<String> {
+pub(super) fn text(s: &Session) -> Vec<String> {
     s.doc.body.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect()
 }
 
-fn targets(s: &Session) -> Vec<String> {
+pub(super) fn targets(s: &Session) -> Vec<String> {
     links(&s.doc).into_iter().map(|(_, t)| t).collect()
 }
 

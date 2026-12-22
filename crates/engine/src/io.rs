@@ -559,12 +559,17 @@ pub fn save_bytes(name: &str, doc: &Document) -> Result<Vec<u8>, String> {
     save_bytes_opts(name, doc, &ExportOptions::default())
 }
 
+/// Whether a document saved as `name` keeps its links to subdocuments: the Word formats have them.
+pub(crate) fn keeps_subdocuments(name: &str) -> bool {
+    matches!(ext_of(name).as_str(), "docx" | "docm" | "dotx" | "dotm" | "xml")
+}
+
 /// [`save_bytes`] with export options (Print Markup).
 pub fn save_bytes_opts(name: &str, doc: &Document, opts: &ExportOptions) -> Result<Vec<u8>, String> {
     let ext = ext_of(name);
     // A Word file of a master document holds links, whatever is shown; other formats, which have
     // none, hold what is shown.
-    let linked = matches!(ext.as_str(), "docx" | "docm" | "dotx" | "dotm" | "xml").then(|| crate::cmd::master::with_links(doc));
+    let linked = keeps_subdocuments(name).then(|| crate::cmd::master::with_links(doc));
     let doc = linked.as_deref().unwrap_or(doc);
     match ext.as_str() {
         // List paragraphs get their label and a tab, as in Word's plain-text save.
@@ -1241,6 +1246,38 @@ pub fn open_path_in(path: &std::path::Path, password: Option<&str>, _region: &wo
 
 pub fn save_path(path: &std::path::Path, doc: &Document) -> Result<(), String> {
     save_path_with(path, doc, None, &ExportOptions::default())
+}
+
+/// Save `doc` in `folder` as `stem.ext`, or `stem 2.ext` and so on: under a name no file has, so
+/// none is written over. Nothing is left there when it fails.
+pub(crate) fn save_new(folder: &std::path::Path, stem: &str, ext: &str, doc: &Document) -> Result<std::path::PathBuf, String> {
+    for n in 1..=9999 {
+        let path = folder.join(if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} {n}.{ext}") });
+        crate::file_access::check_write(&path.to_string_lossy())?;
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => {
+                return match save_path(&path, doc) {
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        remove_made(&[path]);
+                        Err(e)
+                    }
+                };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!("{}: too many files are named “{stem}”", folder.display()))
+}
+
+/// Remove files [`save_new`] made for a command that then failed.
+pub(crate) fn remove_made(files: &[std::path::PathBuf]) {
+    for path in files {
+        if let Err(e) = std::fs::remove_file(path) {
+            log::error!("{}: a new file that isn't used can't be removed: {e}", path.display());
+        }
+    }
 }
 
 /// [`save_path`], encrypted with `password` as [`save_bytes_with`] does.

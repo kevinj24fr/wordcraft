@@ -190,7 +190,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// The top-level body blocks the selection touches (none outside the body text or in a table).
-fn selected_blocks(s: &Session) -> Option<(usize, usize)> {
+pub(super) fn selected_blocks(s: &Session) -> Option<(usize, usize)> {
     let (a, b) = s.sel.ordered();
     if a.story != StoryRef::Body || b.story != StoryRef::Body {
         return None;

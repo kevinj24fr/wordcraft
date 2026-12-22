@@ -216,7 +216,7 @@ fn compare_impl(s: &mut Session, v: &Value, accept_deletions: bool) -> CmdResult
 }
 
 /// Calls `f` on every paragraph inside `blocks` (walking nested tables iteratively to full depth).
-fn for_each_para(blocks: &[Arc<Block>], mut f: impl FnMut(&Paragraph)) {
+pub(crate) fn for_each_para(blocks: &[Arc<Block>], mut f: impl FnMut(&Paragraph)) {
     let mut stack: Vec<&Block> = blocks.iter().rev().map(|b| &**b).collect();
     while let Some(blk) = stack.pop() {
         match blk {

@@ -269,6 +269,11 @@ pub(super) fn outlining(row: &mut RibbonRow<'_>, app: &mut WordApp) {
                 .icon(IconId::new("file"))
                 .arrangement(Arrangement::Stacked)
                 .show(ui);
+            Button::command(CommandRef::new("master.create"))
+                .label(tl!("Create\nSubdocument").to_string())
+                .icon(IconId::new("split"))
+                .arrangement(Arrangement::Stacked)
+                .show(ui);
             Button::command(CommandRef::with_params("ui.insertSubdocument", json!({})))
                 .label(tl!("Insert\nSubdocument").to_string())
                 .icon(IconId::new("link"))
