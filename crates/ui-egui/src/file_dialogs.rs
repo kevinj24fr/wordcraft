@@ -134,6 +134,9 @@ pub(crate) enum AfterPick {
     Embedded { document: u64, bytes: std::sync::Arc<Vec<u8>> },
     /// Load the picked CSV/TSV/text file or spreadsheet as the mail-merge recipients (#240, #334).
     Recipients,
+    /// Link the picked document as a subdocument of this one, if the window still shows it.
+    #[cfg(not(target_arch = "wasm32"))]
+    Subdocument { document: u64 },
     /// Add every picked font file (#582, #1789).
     Font,
     /// Import the picked Word bibliography file (`b:Sources`: Word's `Sources.xml`) into the
@@ -484,6 +487,20 @@ impl WordApp {
             AfterPick::Recipients => {
                 let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
                 self.load_recipients(json!({"path": path}))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            AfterPick::Subdocument { document } => {
+                let Some(path) = picked else { return Ok(json!({"cancelled": true})) };
+                if document != self.session.document_id() {
+                    let error = tl!("The document changed while the file dialog was open.").to_string();
+                    self.status(error.clone());
+                    return Err(error);
+                }
+                let r = self.run("master.insert", json!({"path": path}));
+                if let Err(error) = &r {
+                    self.status(error.clone());
+                }
+                r
             }
             AfterPick::Embedded { document, bytes } => {
                 let Some(path) = picked else { return Ok(json!({"cancelled": true})) };

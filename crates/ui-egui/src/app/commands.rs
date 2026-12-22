@@ -1166,6 +1166,14 @@ impl WordApp {
                 self.recipient_list_pending = self.file_dialog_open();
                 json!({"pending": self.recipient_list_pending})
             }
+            // Outlining › Master Document › Insert: pick a document and link it as a subdocument.
+            // Opens system UI, like `ui.openFileDialog`. The web has no paths to link to.
+            #[cfg(not(target_arch = "wasm32"))]
+            "ui.insertSubdocument" => {
+                let document = self.session.document_id();
+                let _ = self.ask_file(PickRequest::open("document"), file_dialogs::AfterPick::Subdocument { document });
+                json!({"pending": self.file_dialog_open()})
+            }
             // Native printing submits the selected queue on a worker; the browser owns its dialog.
             "ui.printSettings" => {
                 let discover = self.services.print.as_ref().map(craft::print::spool::Spool::discoverer);

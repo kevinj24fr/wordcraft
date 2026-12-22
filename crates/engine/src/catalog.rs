@@ -444,6 +444,8 @@ Outlining|Outline Tools|Collapse|outline.collapse
 Outlining|Outline Tools|Show Level|outline.showLevel
 Outlining|Outline Tools|Show Text Formatting|outline.showFormatting
 Outlining|Outline Tools|Show First Line Only|outline.firstLineOnly
+Outlining|Master Document|Insert Subdocument|master.insert
+Outlining|Master Document|Unlink Subdocument|master.unlink
 Outlining|Close|Close Outline View|outline.close
 Picture Format|Adjust|Remove Background|picture.removeBackground
 Picture Format|Adjust|Corrections|picture.corrections

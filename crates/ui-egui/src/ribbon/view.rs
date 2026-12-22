@@ -252,6 +252,27 @@ pub(super) fn outlining(row: &mut RibbonRow<'_>, app: &mut WordApp) {
             });
         });
     });
+    // The web has no files to link to.
+    #[cfg(not(target_arch = "wasm32"))]
+    row.group(RibbonGroup::new("outlining.master", tl!("Master Document").to_string(), IconId::new("link").into()), |ui| {
+        labelled(ui, |ui| {
+            Button::command(CommandRef::with_params("ui.insertSubdocument", json!({})))
+                .label(tl!("Insert\nSubdocument").to_string())
+                .icon(IconId::new("link"))
+                .arrangement(Arrangement::Stacked)
+                .show(ui);
+            Button::command(CommandRef::new("master.unlink"))
+                .label(tl!("Unlink\nSubdocument").to_string())
+                .icon(IconId::new("textBoxUnlink"))
+                .arrangement(Arrangement::Stacked)
+                .show(ui);
+            Button::command(CommandRef::with_params("master.unlink", json!({"all": true})))
+                .label(tl!("Unlink\nAll").to_string())
+                .icon(IconId::new("textBoxUnlink"))
+                .arrangement(Arrangement::Stacked)
+                .show(ui);
+        });
+    });
     row.group(RibbonGroup::new("outlining.close", tl!("Close").to_string(), IconId::new("closeOutline").into()), |ui| {
         Button::command(CommandRef::new("outline.close"))
             .label(tl!("Close\nOutline View").to_string())

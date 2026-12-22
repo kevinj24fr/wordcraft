@@ -887,6 +887,30 @@ fn a_recipient_list_picked_later_loads_recipients() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Outlining › Master Document › Insert links the picked document as a chapter: it isn't opened in
+/// the window, and an answer for a document no longer shown links nothing.
+#[test]
+fn a_picked_subdocument_is_linked_to_the_open_document() {
+    let dir = scratch("subdocument");
+    let chapter = dir.join("Chapter 1.docx");
+    wordcraft_engine::io::save_path(&chapter, &wordcraft_doc::Document::from_text("Chapter text")).unwrap();
+    let (mut a, files) = async_app();
+    typed(&mut a);
+    a.run("ui.insertSubdocument", json!({})).unwrap();
+    answer(&files, Some(&chapter.to_string_lossy()));
+    a.poll_file_dialog().unwrap().unwrap();
+    let linked = |a: &mut WordApp| a.run("master.subdocuments", json!({})).unwrap()["subdocuments"].as_array().unwrap().len();
+    assert_eq!(linked(&mut a), 1);
+    let shown = body_text(&a);
+    assert!(shown.contains(UNSAVED) && shown.contains("Chapter 1.docx") && !shown.contains("Chapter text"), "{shown}");
+    a.run("ui.insertSubdocument", json!({})).unwrap();
+    a.execute("file.closeDocument", json!({"force": true})).unwrap();
+    answer(&files, Some(&chapter.to_string_lossy()));
+    assert!(a.poll_file_dialog().unwrap().is_err());
+    assert_eq!(linked(&mut a), 0, "the new document is left alone");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// #2640 (desktop): Manage Sources › Import… hands the picked Word bibliography file
 /// (`Sources.xml`, `b:Sources`) to `references.sources`, and the status says how many
 /// sources joined the document. Cancelling imports nothing, and importing the same file
