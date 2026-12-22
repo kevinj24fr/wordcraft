@@ -274,6 +274,15 @@ impl Session {
         {
             result = Err(CmdError::Disabled(format!("{id}: only the editable regions of this protected document can change")));
         }
+        // A chapter shown in a master document is changed in its own file, not here.
+        if !elsewhere
+            && result.is_ok()
+            && self.document_id == document_id_before
+            && let Some((before, ..)) = &before_doc
+            && let Some(why) = crate::cmd::master::check_after(id, before, &self.doc)
+        {
+            result = Err(CmdError::Disabled(why));
+        }
         // The undo baseline includes enforced tracking for a successful command.
         // When the command fails, restore the document's original tracking setting.
         if forced_tracking

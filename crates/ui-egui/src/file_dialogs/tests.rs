@@ -911,6 +911,29 @@ fn a_picked_subdocument_is_linked_to_the_open_document() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Outlining › Master Document › Open opens the chapter at the caret, shown in the book or not; with
+/// the caret on none it says so.
+#[test]
+fn open_subdocument_opens_the_chapter_at_the_caret() {
+    let dir = scratch("open-subdocument");
+    let chapter = dir.join("Chapter 1.docx");
+    wordcraft_engine::io::save_path(&chapter, &wordcraft_doc::Document::from_text("Chapter text")).unwrap();
+    for shown in [false, true] {
+        let (mut a, _) = async_app();
+        typed(&mut a);
+        a.run("master.insert", json!({"path": chapter})).unwrap();
+        if shown {
+            a.run("master.show", json!({})).unwrap();
+        }
+        a.run("caret.docStart", json!({})).unwrap();
+        assert!(a.run("ui.openSubdocument", json!({})).is_err(), "the caret is on the book's own text");
+        a.session.sel = wordcraft_engine::Selection::caret(wordcraft_doc::Pos::body(1, 0));
+        a.run("ui.openSubdocument", json!({})).unwrap();
+        assert_eq!(a.session.path.as_deref(), Some(chapter.as_path()), "shown: {shown}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// #2640 (desktop): Manage Sources › Import… hands the picked Word bibliography file
 /// (`Sources.xml`, `b:Sources`) to `references.sources`, and the status says how many
 /// sources joined the document. Cancelling imports nothing, and importing the same file

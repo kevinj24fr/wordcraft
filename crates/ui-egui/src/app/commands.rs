@@ -1174,6 +1174,9 @@ impl WordApp {
                 let _ = self.ask_file(PickRequest::open("document"), file_dialogs::AfterPick::Subdocument { document });
                 json!({"pending": self.file_dialog_open()})
             }
+            // Outlining › Master Document › Open: the subdocument at the caret in its own window.
+            #[cfg(not(target_arch = "wasm32"))]
+            "ui.openSubdocument" => return Some(self.open_subdocument()),
             // Native printing submits the selected queue on a worker; the browser owns its dialog.
             "ui.printSettings" => {
                 let discover = self.services.print.as_ref().map(craft::print::spool::Spool::discoverer);
@@ -1352,6 +1355,16 @@ impl WordApp {
                 Err(msg)
             }
         }
+    }
+
+    /// Open the file of the subdocument at the caret; the status line says why not.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_subdocument(&mut self) -> Result<Value, String> {
+        let r = wordcraft_engine::cmd::master::at_caret(&self.session).and_then(|path| self.open_file(&path.to_string_lossy(), None));
+        if let Err(error) = &r {
+            self.status(error.clone());
+        }
+        r
     }
 
     /// The picker request for a mail-merge recipient list.

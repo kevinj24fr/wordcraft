@@ -256,6 +256,19 @@ pub(super) fn outlining(row: &mut RibbonRow<'_>, app: &mut WordApp) {
     #[cfg(not(target_arch = "wasm32"))]
     row.group(RibbonGroup::new("outlining.master", tl!("Master Document").to_string(), IconId::new("link").into()), |ui| {
         labelled(ui, |ui| {
+            // One button, as it is one state: the chapters' links, or their content.
+            let shown = app.session.why_disabled("master.hide").is_none();
+            let (id, label, icon) = if shown {
+                ("master.hide", tl!("Hide\nSubdocuments"), "outlineCollapse")
+            } else {
+                ("master.show", tl!("Show\nSubdocuments"), "outlineExpand")
+            };
+            Button::command(CommandRef::new(id)).label(label.to_string()).icon(IconId::new(icon)).arrangement(Arrangement::Stacked).show(ui);
+            Button::command(CommandRef::with_params("ui.openSubdocument", json!({})))
+                .label(tl!("Open\nSubdocument").to_string())
+                .icon(IconId::new("file"))
+                .arrangement(Arrangement::Stacked)
+                .show(ui);
             Button::command(CommandRef::with_params("ui.insertSubdocument", json!({})))
                 .label(tl!("Insert\nSubdocument").to_string())
                 .icon(IconId::new("link"))

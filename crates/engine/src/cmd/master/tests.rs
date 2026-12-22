@@ -1,5 +1,7 @@
 //! Subdocuments linked, listed and unlinked with real files in a folder of their own.
 
+use wordcraft_doc::para_block;
+
 use super::*;
 
 /// A folder for one test, removed when it is dropped.
@@ -147,4 +149,121 @@ fn unsafe_and_useless_links_are_refused() {
         assert!(s.run("master.insert", &json!({"path": path})).is_err(), "{path}");
     }
     assert_eq!(text(&s), ["My Book"]);
+}
+
+/// A book of the text "My Book" and two chapters, One with a footnote and Two with a table last.
+fn two_chapters(f: &Folder) -> Session {
+    let mut one = Document::from_text("One\nText one");
+    let body = vec![para_block(Paragraph::with_text("A note.", Default::default()))];
+    let id = one.add_part(wordcraft_doc::PartKind::Footnote, body);
+    let note = InlineObject::NoteRef { kind: wordcraft_doc::para::NoteKind::Footnote, id, custom: String::new() };
+    one.insert_object(&Pos::body(1, 8), note, &Default::default()).unwrap();
+    let mut two = Document::from_text("Two");
+    two.body.insert(0, Arc::new(Block::Table(wordcraft_doc::Table::new(2, 2, 200.0))));
+    let mut s = book(f, "My Book");
+    for (name, d) in [("1.docx", &one), ("2.docx", &two)] {
+        let path = f.save(name, d);
+        s.run("master.insert", &json!({"path": path})).unwrap();
+    }
+    s
+}
+
+#[test]
+fn chapters_shown_and_hidden_again_leave_the_book_as_it_was() {
+    let f = Folder::new("show");
+    let mut s = two_chapters(&f);
+    let (body, parts) = (s.doc.body.clone(), s.doc.parts.len());
+    assert_eq!(s.run("master.show", &json!({})).unwrap()["shown"], json!(2));
+    let all = text(&s).join("|");
+    assert!(all.contains("Text one") && all.contains("Two") && !all.contains("1.docx"), "{all}");
+    assert_eq!(s.doc.parts.len(), parts + 1, "the chapter's footnote is there");
+    let list = s.run("master.subdocuments", &json!({})).unwrap();
+    assert!(list["subdocuments"].as_array().unwrap().iter().all(|x| x["shown"] == json!(true) && x["found"] == json!(true)), "{list}");
+    s.run("master.hide", &json!({})).unwrap();
+    assert_eq!(text(&s), ["My Book", "1.docx", "2.docx", ""]);
+    assert_eq!(targets(&s), ["1.docx", "2.docx"]);
+    assert_eq!((s.doc.body.len(), s.doc.parts.len()), (body.len(), parts), "nothing of the chapters stays");
+}
+
+/// Saving while the chapters are shown writes their links to a Word file, not their text, and
+/// leaves them shown; a format without links gets the whole book.
+#[test]
+fn a_word_file_holds_links_and_other_formats_the_whole_book() {
+    let f = Folder::new("save");
+    let mut s = two_chapters(&f);
+    s.run("master.show", &json!({})).unwrap();
+    let whole = String::from_utf8(crate::io::save_bytes("Book.txt", &s.doc).unwrap()).unwrap();
+    assert!(whole.contains("Text one"), "{whole}");
+    s.run("file.save", &json!({})).unwrap();
+    assert!(text(&s).join("|").contains("Text one"), "still shown");
+    let saved = crate::io::open_path(&f.0.join("Book.docx")).unwrap();
+    let all: Vec<String> = saved.body.iter().filter_map(|b| b.as_para()).map(|p| p.plain_text()).collect();
+    assert_eq!(all, ["My Book", "1.docx", "2.docx", ""]);
+    assert!(saved.parts.values().all(|p| p.kind != wordcraft_doc::PartKind::Footnote), "no chapter's footnote is left in it");
+}
+
+/// Nothing changes a chapter here, by typing, formatting or deleting, whole or in part: the change
+/// would be lost, as the chapter's file is not written. The rest of the book is edited as ever.
+#[test]
+fn a_shown_chapter_is_not_changed() {
+    let f = Folder::new("guard");
+    let mut s = two_chapters(&f);
+    s.run("master.show", &json!({})).unwrap();
+    let c = &shown(&s.doc)[0];
+    let (first, last) = (c.first, c.last);
+    let before = s.doc.body.clone();
+    let inside = |s: &Session| Selection { anchor: s.doc.clamp(&Pos::body(first, 5)), focus: s.doc.clamp(&Pos::body(last, 4)) };
+    let across = |s: &Session| Selection { anchor: Pos::body(0, 2), focus: s.doc.clamp(&Pos::body(last, 4)) };
+    for (what, sel) in [("inside", inside(&s)), ("across", across(&s))] {
+        for (id, params) in [
+            ("text.insert", json!({"text": "x"})),
+            ("format.bold", json!({})),
+            ("text.backspace", json!({})),
+            ("para.align", json!({"value": "center"})),
+            ("edit.replaceAll", json!({"find": "Text", "replace": "x"})),
+        ] {
+            s.sel = sel.clone();
+            assert!(s.run(id, &params).is_err(), "{id} {what}");
+            assert_eq!(s.doc.body, before, "{id} {what}");
+        }
+    }
+    s.sel = Selection::caret(Pos::body(0, 7));
+    s.run("text.insert", &json!({"text": "!"})).unwrap();
+    assert_eq!(text(&s)[0], "My Book!");
+    s.run("master.hide", &json!({})).unwrap();
+    assert_eq!(targets(&s).len(), 2);
+}
+
+/// A link in a paragraph that also ends a section: the paragraph and its section stay, below the
+/// chapter while it is shown and with the link after.
+#[test]
+fn a_link_that_ends_a_section_keeps_it() {
+    let f = Folder::new("section");
+    let path = f.chapter("1.docx", "One\nText one");
+    let mut s = book(&f, "My Book");
+    s.run("master.insert", &json!({"path": path})).unwrap();
+    let section = wordcraft_doc::SectionProps { landscape: true, ..Default::default() };
+    s.doc.para_mut(StoryRef::Body, &DocPath::top(1)).unwrap().section = Some(Box::new(section));
+    let before = s.doc.body.clone();
+    s.run("master.show", &json!({})).unwrap();
+    assert_eq!(s.doc.sections().iter().filter(|x| x.1.landscape).count(), 1);
+    s.run("master.hide", &json!({})).unwrap();
+    assert_eq!(s.doc.body, before);
+}
+
+/// A table of contents of the book lists the chapters shown in it.
+#[test]
+fn a_table_of_contents_covers_the_shown_chapters() {
+    let f = Folder::new("toc");
+    let mut s = book(&f, "My Book");
+    for name in ["Alpha", "Beta"] {
+        let path = f.chapter(&format!("{name}.docx"), &format!("{name}\nText"));
+        s.run("master.insert", &json!({"path": path})).unwrap();
+    }
+    s.run("master.show", &json!({})).unwrap();
+    s.sel = Selection::caret(Pos::body(0, 0));
+    s.run("references.toc", &json!({})).unwrap();
+    s.run("references.updateToc", &json!({})).unwrap();
+    let toc: Vec<String> = text(&s).into_iter().take_while(|t| !t.contains("My Book")).collect();
+    assert!(toc.iter().any(|t| t.contains("Alpha")) && toc.iter().any(|t| t.contains("Beta")), "{toc:?}");
 }

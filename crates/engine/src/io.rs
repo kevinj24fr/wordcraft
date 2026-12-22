@@ -562,6 +562,10 @@ pub fn save_bytes(name: &str, doc: &Document) -> Result<Vec<u8>, String> {
 /// [`save_bytes`] with export options (Print Markup).
 pub fn save_bytes_opts(name: &str, doc: &Document, opts: &ExportOptions) -> Result<Vec<u8>, String> {
     let ext = ext_of(name);
+    // A Word file of a master document holds links, whatever is shown; other formats, which have
+    // none, hold what is shown.
+    let linked = matches!(ext.as_str(), "docx" | "docm" | "dotx" | "dotm" | "xml").then(|| crate::cmd::master::with_links(doc));
+    let doc = linked.as_deref().unwrap_or(doc);
     match ext.as_str() {
         // List paragraphs get their label and a tab, as in Word's plain-text save.
         "txt" | "text" => {

@@ -38,7 +38,7 @@ Table Sort refuses tables with vertically merged cells before moving any rows (#
 
 | Number | Value | Kind |
 | --- | --- | --- |
-| Ribbon/menu catalog coverage | **519 / 531 (97.7%)** | measured (`cargo xtask parity` → [`docs/parity-checklist.md`](docs/parity-checklist.md)) |
+| Ribbon/menu catalog coverage | **521 / 533 (97.7%)** | measured (`cargo xtask parity` → [`docs/parity-checklist.md`](docs/parity-checklist.md)) |
 | **Feature breadth** (weighted, incl. dialog options, styles, languages beyond the ribbon) | **~85%** (was ~80%) | estimated (2026-11-28): 105 dialog names (`106` routes), 29 UI languages + English, 10 built-in + installed proofing languages |
 | **Ready for real work** (full target) | **~63%** (58–66%; was ~60%) | estimated (2026-11-28), additive weighted sum over the dimensions |
 | **Mainstream practitioner** | **~56%** (was ~55%) | estimated (2026-11-28): weekly-work depth × discounts for interaction (×0.93), stability (×0.87), file exchange (×0.92) |

@@ -652,6 +652,23 @@ fn accept_loose_block_deletions(
 
 /// Collects all outgoing note and text-box story IDs referenced by `story` (inline anchors and
 /// any text-box `body.next` chain link).
+/// The notes, text boxes and comments that `blocks` refer to, added to the sets.
+pub(crate) fn story_refs(
+    blocks: &wordcraft_doc::Blocks,
+    notes: &mut std::collections::HashSet<u32>,
+    boxes: &mut std::collections::HashSet<u32>,
+    comments: &mut std::collections::HashSet<u32>,
+) {
+    for_each_para(blocks, |p| {
+        for o in &p.objects {
+            collect_object_story_refs(o, None, notes, boxes);
+            if let InlineObject::CommentStart { id } = o {
+                comments.insert(*id);
+            }
+        }
+    });
+}
+
 fn collect_story_refs(
     doc: &Document,
     story: StoryRef,
@@ -679,7 +696,11 @@ fn collect_story_refs(
 /// Removes note and text-box parts whose reference paths were severed by tracked deletions when no
 /// surviving root can still reach them, while preserving shared parts and unrelated previously
 /// unreferenced parts.
-fn prune_deleted_story_parts(doc: &mut Document, deleted_notes: std::collections::HashSet<u32>, deleted_boxes: std::collections::HashSet<u32>) {
+pub(crate) fn prune_deleted_story_parts(
+    doc: &mut Document,
+    deleted_notes: std::collections::HashSet<u32>,
+    deleted_boxes: std::collections::HashSet<u32>,
+) {
     if deleted_notes.is_empty() && deleted_boxes.is_empty() {
         return;
     }

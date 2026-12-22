@@ -1,13 +1,22 @@
 //! Master documents: a document that links its chapters, each kept in a file of its own. A link is
 //! an object in a paragraph ([`InlineObject::subdocument`], DOCX's `w:subDoc`).
 //!
+//! A chapter can be shown in place ([`show`]): its content, inside a content control whose tag names
+//! the file, takes the link's place until it is hidden again. It is there to read, print, number and
+//! index as one book, and is never written: a command that would change it is refused
+//! ([`check_after`]), and a save in a Word format writes the links ([`with_links`]). To change a
+//! chapter, open its own file.
+//!
 //! A chapter's file is read only when a command here is run, never because a document was opened,
 //! and only a local one: its path comes from the document (see [`local_path`]).
 
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
-use wordcraft_doc::{Block, Document, InlineObject, Paragraph, Path as DocPath, Pos, StoryRef};
+use wordcraft_doc::control::{ControlEvent, control_events, pair_events};
+use wordcraft_doc::{Block, ContentControl, ControlKind, ControlLock, Document, InlineObject, Paragraph, Path as DocPath, Pos, StoryRef};
 
 use super::sel_result;
 use super::templates::{local_path, percent_decode};
@@ -19,12 +28,30 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"path": string (a document; linked, not copied)}"#),
         CommandSpec::new("master.unlink", "Unlink Subdocument", "Outlining › Master Document", unlink)
             .params(r#"{"block"?: body paragraph index (default: the selection's subdocuments), "all"?: bool (every subdocument)}"#)
-            .when(|s| links(&s.doc).is_empty().then_some("the document has no subdocuments")),
+            .when(|s| match (links(&s.doc).is_empty(), shown(&s.doc).is_empty()) {
+                (false, _) => None,
+                (true, false) => Some("hide the subdocuments first"),
+                (true, true) => Some("the document has no subdocuments"),
+            }),
+        CommandSpec::new("master.show", "Show Subdocuments", "Outlining › Master Document", show)
+            .params(r#"{"block"?: body paragraph index of one link (default: every subdocument)}"#)
+            .when(|s| links(&s.doc).is_empty().then_some("the document has no subdocuments to show")),
+        CommandSpec::new("master.hide", "Hide Subdocuments", "Outlining › Master Document", |s, _| {
+            let caret = s.sel.focus.path.0.first().map_or(0, |b| *b as usize);
+            let before = shown(&s.doc).iter().filter(|c| c.first < caret).map(|c| c.last.min(caret) - c.first).sum::<usize>();
+            s.doc = with_links(&s.doc).into_owned();
+            s.sel = Selection::caret(s.doc.clamp(&Pos::body(caret.saturating_sub(before), 0)));
+            sel_result(s)
+        })
+        .when(|s| shown(&s.doc).is_empty().then_some("no subdocument is shown")),
         CommandSpec::new("master.subdocuments", "List Subdocuments", "Outlining › Master Document", |s, _| {
-            let list = links(&s.doc).into_iter().map(|(block, target)| {
+            let mut all: Vec<(usize, String, bool)> = links(&s.doc).into_iter().map(|(b, t)| (b, t, false)).collect();
+            all.extend(shown(&s.doc).into_iter().map(|c| (c.first, c.link.target, true)));
+            all.sort_by_key(|(block, ..)| *block);
+            let list = all.into_iter().map(|(block, target, shown)| {
                 let path = resolve(s, &target);
                 let found = path.as_deref().is_some_and(readable);
-                json!({"block": block, "target": target, "path": path, "found": found})
+                json!({"block": block, "target": target, "path": path, "found": found, "shown": shown})
             });
             Ok(json!({"subdocuments": list.collect::<Vec<_>>()}))
         })
@@ -32,10 +59,215 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// The body paragraphs that link a subdocument, with the link's target.
+/// The body paragraphs that link a subdocument, with the link's target. One inside a chapter
+/// that is shown belongs to that chapter.
 fn links(doc: &Document) -> Vec<(usize, String)> {
+    let shown = shown(doc);
     let target = |p: &Paragraph| p.objects.iter().find_map(|o| o.as_subdocument().map(str::to_string));
-    doc.body.iter().enumerate().filter_map(|(i, b)| b.as_para().and_then(target).map(|t| (i, t))).collect()
+    let all = doc.body.iter().enumerate().filter_map(|(i, b)| b.as_para().and_then(target).map(|t| (i, t)));
+    all.filter(|(i, _)| !shown.iter().any(|c| (c.first..=c.last).contains(i))).collect()
+}
+
+/// What the control around a shown chapter keeps, to put its link back.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Link {
+    target: String,
+    /// The text the link shows.
+    text: String,
+    /// The link's paragraph ends a section or holds something else too: it stays, without the
+    /// link, below the chapter, and the link goes back into it at this offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept_at: Option<usize>,
+}
+
+/// A chapter shown in the body: its first and last blocks.
+struct Shown {
+    first: usize,
+    last: usize,
+    link: Link,
+}
+
+/// Starts the tag of the control around a shown chapter; its [`Link`] follows, as JSON.
+const TAG: &str = "wordcraft.subdocument:";
+
+/// The chapters shown in the body, in order.
+fn shown(doc: &Document) -> Vec<Shown> {
+    // By blocks, not `Document::control_ranges`: a chapter may start or end with a table.
+    let events = control_events(&doc.body);
+    let chapter = |(open, close, _): &(usize, usize, usize)| {
+        let ControlEvent::Open { block, control, .. } = events.get(*open)? else { return None };
+        let link = serde_json::from_str(control.tag.strip_prefix(TAG)?).ok()?;
+        Some(Shown { first: *block, last: events.get(*close)?.block(), link })
+    };
+    let mut out: Vec<Shown> = pair_events(&events).0.iter().filter_map(chapter).collect();
+    out.sort_by_key(|c| c.first);
+    out
+}
+
+/// `doc` with a link in place of each chapter shown in it, and without the notes, comments and
+/// text boxes that came with them: what a Word file of it holds.
+pub fn with_links(doc: &Document) -> Cow<'_, Document> {
+    let chapters = shown(doc);
+    if chapters.is_empty() {
+        return Cow::Borrowed(doc);
+    }
+    let mut out = doc.clone();
+    let (mut notes, mut boxes, mut comments) = Default::default();
+    for c in chapters.into_iter().rev() {
+        let Link { target, text, kept_at } = c.link;
+        let gone: Vec<Arc<Block>> = out.body.drain(c.first..=c.last).collect();
+        super::tools::story_refs(&gone, &mut notes, &mut boxes, &mut comments);
+        let link = InlineObject::subdocument(target, text);
+        let kept = kept_at.filter(|_| out.body.get(c.first).is_some_and(|b| b.as_para().is_some()));
+        if kept.is_none() {
+            out.body.insert(c.first, Arc::new(Block::Para(Paragraph::new())));
+        }
+        if let Some(Block::Para(p)) = out.body.get_mut(c.first).map(Arc::make_mut) {
+            let at = p.clamp(kept.unwrap_or(0));
+            let props = p.props_at(at).clone();
+            if let Err(e) = p.insert_object(at, link, &props) {
+                log::error!("a subdocument's link can't be put back: {e}");
+            }
+        }
+    }
+    out.comments.retain(|id, _| !comments.contains(id));
+    super::tools::prune_deleted_story_parts(&mut out, notes, boxes);
+    Cow::Owned(out)
+}
+
+/// After command `id`: `Some(why)` if it changed a chapter that is shown, or took it apart. Its
+/// file is where it is changed; a change here would be lost on the next save.
+pub(crate) fn check_after(id: &str, before: &Document, after: &Document) -> Option<String> {
+    // Updating fields works out page numbers and references for the book being shown, and a table of
+    // contents marks the headings it lists with bookmarks: neither says anything new in a chapter.
+    let updates = matches!(id, "references.updateFields" | "references.updateToc" | "references.toc" | "edit.undo" | "edit.redo" | "edit.undoTo");
+    if updates || id.starts_with("master.") {
+        return None;
+    }
+    let was = shown(before);
+    if was.is_empty() {
+        return None;
+    }
+    let now = shown(after);
+    let same = was.len() == now.len()
+        && was.iter().zip(&now).all(|(a, b)| {
+            let (x, y) = (before.body.get(a.first..=a.last).unwrap_or_default(), after.body.get(b.first..=b.last).unwrap_or_default());
+            a.link == b.link && x.len() == y.len() && x.iter().zip(y).all(|(x, y)| Arc::ptr_eq(x, y) || same_block(x, y))
+        });
+    (!same).then(|| format!("{id}: a subdocument shown here is changed in its own file; open it, or hide the subdocuments first"))
+}
+
+/// Whether two blocks hold the same, whatever their fields show: a caption put in above
+/// renumbers the ones after it, in the chapters too.
+fn same_block(a: &Block, b: &Block) -> bool {
+    let bare = |x: &Block| {
+        let mut x = x.clone();
+        super::paste::each_para(&mut x, 0, &mut |p| {
+            for o in &mut p.objects {
+                if let InlineObject::Field { result, .. } = o {
+                    result.clear();
+                }
+            }
+        });
+        x
+    };
+    a == b || bare(a) == bare(b)
+}
+
+/// Show the content of subdocuments in place of their links.
+fn show(s: &mut Session, v: &Value) -> CmdResult {
+    let mut picked = links(&s.doc);
+    if let Some(block) = v.get("block").and_then(Value::as_u64) {
+        picked.retain(|(b, _)| u64::try_from(*b) == Ok(block));
+    }
+    let chapters = read_chapters(s, picked)?;
+    let count = chapters.len();
+    for (block, target, doc) in chapters.into_iter().rev() {
+        let Some(p) = s.doc.body.get(block).and_then(|b| b.as_para()).cloned() else { continue };
+        let Some(k) = p.objects.iter().position(|o| o.as_subdocument() == Some(target.as_str())) else { continue };
+        let text = p.objects.get(k).map(|o| o.plain_text().to_string()).unwrap_or_default();
+        let at = p.text.match_indices(wordcraft_doc::para::OBJ).nth(k).map_or(0, |(i, _)| i);
+        let alone = p.section.is_none() && p.text.len() == wordcraft_doc::para::OBJ.len_utf8();
+        let link = Link { target, text, kept_at: (!alone).then_some(at) };
+        let mut blocks = adopted(s, doc)?;
+        frame(&mut blocks, &link)?;
+        if alone {
+            s.doc.body.remove(block);
+        } else {
+            s.doc.delete_range(&Pos::body(block, at), &Pos::body(block, at + wordcraft_doc::para::OBJ.len_utf8()))?;
+        }
+        s.doc.body.splice(block..block, blocks.into_iter().map(Arc::new));
+        s.sel = Selection::caret(s.doc.clamp(&Pos::body(block, 0)));
+    }
+    let mut out = sel_result(s)?;
+    if let Some(o) = out.as_object_mut() {
+        o.insert("shown".into(), json!(count));
+    }
+    Ok(out)
+}
+
+/// The blocks of chapter `doc`, with what they refer to brought into this document.
+fn adopted(s: &mut Session, doc: Document) -> Result<Vec<Block>, CmdError> {
+    let mut frag = s.doc.adopt(doc);
+    frag.record_radio_origin(0);
+    s.remap_pasted_radio_forms(&mut frag)?;
+    super::paste::unlink_sections(&mut frag.blocks);
+    Ok(s.doc.adopt_fragment(&frag))
+}
+
+/// Put the control that keeps `link` around a chapter's `blocks`.
+fn frame(blocks: &mut Vec<Block>, link: &Link) -> Result<(), CmdError> {
+    if blocks.is_empty() {
+        blocks.push(Block::Para(Paragraph::new()));
+    }
+    let tag = serde_json::to_string(link).map_err(|e| CmdError::Failed(e.to_string()))?;
+    let control = ContentControl {
+        tag: format!("{TAG}{tag}"),
+        title: link.text.clone(),
+        lock: ControlLock::SdtContentLocked,
+        block: true,
+        ..ContentControl::new(ControlKind::RichText)
+    };
+    match blocks.last_mut() {
+        Some(Block::Para(p)) => {
+            let (at, props) = (p.len(), p.props_at(p.len()).clone());
+            p.insert_object(at, InlineObject::ControlEnd, &props)?;
+        }
+        Some(Block::Table(t)) => t.controls.close = t.controls.close.saturating_add(1),
+        None => {}
+    }
+    match blocks.first_mut() {
+        Some(Block::Para(p)) => {
+            let props = p.props_at(0).clone();
+            p.insert_object(0, InlineObject::ControlStart { control: Box::new(control) }, &props)?;
+        }
+        Some(Block::Table(t)) => t.controls.open.insert(0, control),
+        None => {}
+    }
+    Ok(())
+}
+
+/// The documents `picked` links, each with its links named from this document's folder. All are
+/// read before the first edit: a missing one leaves the document as it was.
+fn read_chapters(s: &Session, picked: Vec<(usize, String)>) -> Result<Vec<(usize, String, Document)>, CmdError> {
+    let read = |(block, target): (usize, String)| {
+        let path = resolve(s, &target).ok_or_else(|| CmdError::Failed(format!("`{target}` is not a local file")))?;
+        let mut doc = crate::io::open_path(&path).map_err(CmdError::Failed)?;
+        relink(&mut doc, &path, s.path.as_deref());
+        Ok((block, target, doc))
+    };
+    picked.into_iter().map(read).collect()
+}
+
+/// The file of the subdocument the caret is in or on, linked or shown.
+pub fn at_caret(s: &Session) -> Result<PathBuf, String> {
+    let at = &s.sel.focus;
+    let block = at.path.0.first().filter(|_| at.story == StoryRef::Body).map(|b| *b as usize);
+    let here = |first: usize, last: usize| block.is_some_and(|b| (first..=last).contains(&b));
+    let linked = links(&s.doc).into_iter().find(|(b, _)| here(*b, *b)).map(|(_, target)| target);
+    let target = linked.or_else(|| shown(&s.doc).into_iter().find(|c| here(c.first, c.last)).map(|c| c.link.target));
+    let target = target.ok_or("put the caret on a subdocument to open it")?;
+    resolve(s, &target).ok_or_else(|| format!("`{target}` is not a local file"))
 }
 
 /// The local file a link's target names, from the master document's folder.
@@ -119,17 +351,10 @@ fn unlink(s: &mut Session, v: &Value) -> CmdResult {
     if picked.is_empty() {
         return Err(CmdError::Failed("select a subdocument to unlink".into()));
     }
-    // Every chapter is read before the first edit: a missing one leaves the document as it was.
-    let mut chapters = Vec::new();
-    for (block, target) in picked {
-        let path = resolve(s, &target).ok_or_else(|| CmdError::Failed(format!("`{target}` is not a local file")))?;
-        let mut doc = crate::io::open_path(&path).map_err(CmdError::Failed)?;
-        relink(&mut doc, &path, s.path.as_deref());
-        chapters.push((block, doc));
-    }
+    let chapters = read_chapters(s, picked)?;
     let count = chapters.len();
     // From the last one up, so the blocks before it keep their places.
-    for (block, doc) in chapters.into_iter().rev() {
+    for (block, _, doc) in chapters.into_iter().rev() {
         let mut frag = s.doc.adopt(doc);
         frag.record_radio_origin(0);
         s.remap_pasted_radio_forms(&mut frag)?;
