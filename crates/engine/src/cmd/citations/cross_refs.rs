@@ -10,15 +10,13 @@ pub(super) fn cross_ref(s: &mut Session, v: &Value) -> CmdResult {
     let find = |ts: Vec<(String, Pos)>| ts.into_iter().find(|(t, _)| t == target || t.starts_with(target));
     let (text, pos) = find(targets).ok_or_else(|| CmdError::Params(format!("no {to} `{target}`")))?;
     let show = p::str(v, "show").unwrap_or("text");
-    let numbered = to == "equation"
-        && s.doc.para_at(&pos).is_some_and(|p| !is_caption(&s.doc, p))
-        && crate::cmd::equation::numbered_target(&s.doc, &pos.path).is_some();
+    let numbered = (to == "equation").then(|| equation_number(&s.doc, &pos.path)).flatten();
     let result = match show {
         // The page the target's text starts on (after its leading page breaks), as its footer
         // shows it.
         "page" => page_label(s, &Pos { off: leading_breaks(&s.doc, &pos), ..pos.clone() }),
         // An equation is listed with its number, and a reference to it shows the number alone.
-        "text" | "number" if numbered => s.doc.para_at(&pos).map_or_else(String::new, Paragraph::plain_text),
+        "text" | "number" if let Some(n) = &numbered => n.number.clone(),
         "number" => text.split(':').next().unwrap_or(&text).trim().to_string(),
         "aboveBelow" => {
             if pos < s.sel.focus {
@@ -39,7 +37,10 @@ pub(super) fn cross_ref(s: &mut Session, v: &Value) -> CmdResult {
     } else {
         // Deleting the selection can move paragraphs: look the target up again.
         let (_, pos) = find(ref_targets(s, to)).ok_or_else(|| CmdError::Params(format!("no {to} `{target}`")))?;
-        ref_bookmark(s, &pos, show == "number" && !numbered, at)?
+        match equation_number(&s.doc, &pos.path).filter(|_| to == "equation") {
+            Some(n) => number_bookmark(s, &pos, n.extent, at)?,
+            None => ref_bookmark(s, &pos, show == "number", at)?,
+        }
     };
     let instr = match show {
         "page" => format!("PAGEREF {name} \\h"),
@@ -145,7 +146,7 @@ pub fn ref_targets(s: &Session, to: &str) -> Vec<(String, Pos)> {
                 let shown = if is_caption(&s.doc, p) && p.plain_text().starts_with(label) {
                     Some(p.plain_text())
                 } else if to == "equation" {
-                    crate::cmd::equation::numbered_target(&s.doc, &path)
+                    equation_number(&s.doc, &path).map(|n| n.shown)
                 } else {
                     None
                 };
@@ -185,10 +186,39 @@ pub(crate) fn leading_breaks(doc: &Document, pos: &Pos) -> usize {
     after
 }
 
+/// The equation number in the paragraph at `path`, unless it is a caption that starts with its
+/// label ("Equation 1: energy"), which is a target as other captions are.
+fn equation_number(doc: &Document, path: &wordcraft_doc::Path) -> Option<crate::cmd::equation::NumberTarget> {
+    let p = doc.para(StoryRef::Body, path)?;
+    if is_caption(doc, p) && p.plain_text().starts_with("Equation") {
+        return None;
+    }
+    crate::cmd::equation::number_target(doc, path)
+}
+
+/// The hidden `_Ref` bookmark around the equation number at `extent` of the paragraph at `pos`,
+/// reusing one already there. Returns its name and `at` moved past the marks inserted before it.
+fn number_bookmark(s: &mut Session, pos: &Pos, extent: std::ops::Range<usize>, at: Pos) -> Result<(String, Pos), CmdError> {
+    let para = s.doc.para(pos.story, &pos.path).ok_or_else(|| CmdError::Params("cross-reference target is gone".into()))?;
+    let same = |a, b| crate::cmd::equation::same_place(para, a, b);
+    let end_of =
+        |name: &str| para.objects_with_offsets().find(|(_, o)| matches!(o, InlineObject::BookmarkEnd { name: n } if n == name)).map(|(o, _)| o);
+    let there = para.objects_with_offsets().find_map(|(o, obj)| match obj {
+        InlineObject::BookmarkStart { name } if name.starts_with("_Ref") && same(o, extent.start) => {
+            end_of(name).is_some_and(|e| same(e, extent.end)).then(|| name.clone())
+        }
+        _ => None,
+    });
+    match there {
+        Some(name) => Ok((name, at)),
+        None => add_ref_bookmark(s, pos, extent, at),
+    }
+}
+
 /// The hidden `_Ref` bookmark around the target paragraph at `pos` (its label and number only
 /// when `number_only`), reusing one already there. Returns its name and `at` moved past the
 /// bookmark marks inserted before it.
-fn ref_bookmark(s: &mut Session, pos: &Pos, number_only: bool, mut at: Pos) -> Result<(String, Pos), CmdError> {
+fn ref_bookmark(s: &mut Session, pos: &Pos, number_only: bool, at: Pos) -> Result<(String, Pos), CmdError> {
     const MARK: usize = wordcraft_doc::para::OBJ.len_utf8();
     let para = s.doc.para(pos.story, &pos.path).ok_or_else(|| CmdError::Params("cross-reference target is gone".into()))?;
     let end = if number_only { para.text.find(':').unwrap_or(para.len()) } else { para.len() };
@@ -210,6 +240,14 @@ fn ref_bookmark(s: &mut Session, pos: &Pos, number_only: bool, mut at: Pos) -> R
             }
         }
     }
+    add_ref_bookmark(s, pos, start..end, at)
+}
+
+/// Put a new hidden `_Ref` bookmark around `extent` of the paragraph at `pos`. Returns its name and
+/// `at` moved past the marks inserted before it.
+fn add_ref_bookmark(s: &mut Session, pos: &Pos, extent: std::ops::Range<usize>, mut at: Pos) -> Result<(String, Pos), CmdError> {
+    const MARK: usize = wordcraft_doc::para::OBJ.len_utf8();
+    let (start, end) = (extent.start, extent.end);
     let next =
         s.doc.bookmarks().iter().filter_map(|(n, _)| n.strip_prefix("_Ref").and_then(|d| d.parse::<u64>().ok())).max().unwrap_or(0).saturating_add(1);
     let name = format!("_Ref{next:09}");

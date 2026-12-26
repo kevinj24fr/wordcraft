@@ -1,0 +1,1 @@
+- 2026-12-26 · Cross-reference › Equation also lists an equation with its number in the same line ("E=mc²", a tab, "Eq. 1"), and the reference shows the number alone (#6889).

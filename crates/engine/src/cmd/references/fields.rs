@@ -209,7 +209,10 @@ pub(crate) fn renumber(s: &mut Session) -> Result<(), CmdError> {
     let numbers: std::collections::HashSet<String> = doc
         .bookmarks()
         .into_iter()
-        .filter(|(_, pos)| crate::cmd::equation::numbered_target(doc, &pos.path).is_some())
+        .filter(|(_, pos)| {
+            let number = crate::cmd::equation::number_target(doc, &pos.path);
+            number.zip(doc.para_at(pos)).is_some_and(|(n, p)| crate::cmd::equation::same_place(p, pos.off, n.extent.start))
+        })
         .map(|(name, _)| name)
         .collect();
     let to_number = |(story, path, k, _): &FieldResult| {

@@ -14,7 +14,7 @@ use crate::{CmdError, CmdResult, CommandSpec, ImeEditOutcome, MathEdit, Selectio
 
 mod numbered;
 
-pub(crate) use numbered::target as numbered_target;
+pub(crate) use numbered::{NumberTarget, same_place, target as number_target};
 
 fn editing(s: &Session) -> Option<&'static str> {
     if s.math.is_none() { Some("not editing an equation") } else { None }

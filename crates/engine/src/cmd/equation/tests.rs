@@ -1526,3 +1526,60 @@ fn a_numbered_equation_in_right_to_left_text_has_its_number_at_the_left() {
     let x = l.caret(&number).unwrap().x;
     assert!((x - s.doc.last_section.margin_left).abs() < 0.5, "{x}");
 }
+
+/// A paragraph with an equation, two tabs and `label` before a `SEQ Equation` field, `tail` after
+/// it, in the Caption style, as papers written in Word have them.
+fn one_line(linear: &str, label: &str, tail: &str) -> wordcraft_doc::Paragraph {
+    let props = Default::default();
+    let mut p = wordcraft_doc::Paragraph::new().styled("Caption");
+    p.insert_object(0, InlineObject::Equation { linear: linear.into(), display: false, math: Default::default() }, &props).unwrap();
+    p.insert_text(p.len(), &format!("\t\t{label}"), &props).unwrap();
+    let instr = " SEQ Equation \\* ARABIC ".to_string();
+    let field = InlineObject::Field { instr, result: "1".into(), locked: false, dirty: false, code: false, form: String::new() };
+    p.insert_object(p.len(), field, &props).unwrap();
+    p.insert_text(p.len(), tail, &props).unwrap();
+    p
+}
+
+/// An equation and its number in one line are a cross-reference target: the reference shows the
+/// number alone, without the equation or the tabs, twice from one bookmark, and follows it.
+#[test]
+fn an_equation_numbered_in_its_own_line_is_a_target() {
+    use wordcraft_doc::para_block;
+    for (label, tail, number) in [("Eq. ", "", "Eq. 2"), ("(", ")\t", "(2)"), (" [", "] ", "[2]")] {
+        let mut d = Document::new();
+        d.body = vec![
+            para_block(one_line("a", label, tail)),
+            para_block(one_line("b", label, tail)),
+            para_block(wordcraft_doc::Paragraph::with_text("See ", Default::default())),
+        ];
+        let mut s = Session::new(d);
+        s.run("references.updateFields", &json!({})).unwrap();
+        s.run("caret.docEnd", &json!({})).unwrap();
+        let listed = s.run("insert.crossReference", &json!({"to": "equation"})).unwrap();
+        assert_eq!(listed, json!([format!("{} a", number.replace('2', "1")), format!("{number} b")]));
+        for show in ["text", "number"] {
+            s.run("insert.crossReference", &json!({"to": "equation", "target": format!("{number} b"), "show": show})).unwrap();
+        }
+        assert_eq!(s.doc.bookmarks().len(), 1, "one bookmark for both");
+        assert_eq!(body_lines(&s).last().unwrap(), &format!("See {number}{number}"));
+        // Kept in the file, and following a new equation above.
+        let mut s = Session::new(wordcraft_docx::read(&wordcraft_docx::write(&s.doc).unwrap()).unwrap());
+        s.run("caret.docStart", &json!({})).unwrap();
+        s.run("insert.numberedEquation", &json!({"linear": "new", "edit": false})).unwrap();
+        let new = number.replace('2', "3");
+        assert_eq!(body_lines(&s).last().unwrap(), &format!("See {new}{new}"));
+    }
+}
+
+/// A caption that starts with its label stays a caption, with an equation in it too.
+#[test]
+fn a_caption_with_an_equation_in_it_stays_a_caption() {
+    let mut s = session();
+    s.run("references.caption", &json!({"label": "Equation", "text": "for "})).unwrap();
+    s.run("insert.equation", &json!({"linear": "x", "edit": false})).unwrap();
+    s.run("caret.docStart", &json!({})).unwrap();
+    s.run("insert.crossReference", &json!({"to": "equation", "target": "Equation 1", "show": "number"})).unwrap();
+    assert!(body_lines(&s).first().unwrap().starts_with("Equation 1"), "{:?}", body_lines(&s));
+    assert!(!body_lines(&s).first().unwrap().contains('x'), "{:?}", body_lines(&s));
+}

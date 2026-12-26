@@ -135,17 +135,65 @@ fn is_numbered(s: &Session, at: &Pos) -> bool {
     row.cells.iter().flat_map(|c| &c.blocks).any(|b| matches!(&**b, Block::Para(p) if p.objects.iter().any(is_equation_number)))
 }
 
-/// How the Cross-reference dialog lists the equation whose number is the body paragraph at `path`:
-/// the number, then the equation in the same table row. `None` for any other paragraph.
-pub(crate) fn target(doc: &Document, path: &Path) -> Option<String> {
+/// An equation's number, as a cross-reference finds it.
+pub(crate) struct NumberTarget {
+    /// How the Cross-reference dialog lists it: the number, then the equation.
+    pub shown: String,
+    /// The number as the text shows it, "(2)" or "Eq. 2".
+    pub number: String,
+    /// Where that is in its paragraph.
+    pub extent: std::ops::Range<usize>,
+}
+
+/// The equation number in the body paragraph at `path`: beside its equation in a table row, or in
+/// one line with it, as in `E=mc^2`, a tab, `Eq. 1`. `None` for a paragraph without either.
+pub(crate) fn target(doc: &Document, path: &Path) -> Option<NumberTarget> {
+    let p = doc.para(StoryRef::Body, path)?;
+    let field = p.objects_with_offsets().find(|(_, o)| is_equation_number(o)).map(|(off, _)| off)?;
+    let in_line = p.objects.iter().find(|o| matches!(o, InlineObject::Equation { .. }));
+    let (equation, extent) = match in_line {
+        Some(equation) => (equation, number_extent(p, field)),
+        None => (equation_in_row(doc, path)?, 0..p.len()),
+    };
+    let at = |off: usize| Pos { story: StoryRef::Body, path: path.clone(), off };
+    let number = doc.copy_range(&at(extent.start), &at(extent.end)).plain_text().trim().to_string();
+    let shown = format!("{number} {}", equation.plain_text()).trim_end().to_string();
+    Some(NumberTarget { shown, number, extent })
+}
+
+/// The equation in the table row that holds the paragraph at `path`.
+fn equation_in_row<'a>(doc: &'a Document, path: &Path) -> Option<&'a InlineObject> {
     let (table, row, _) = path.cell()?;
-    let number = doc.para(StoryRef::Body, path).filter(|p| p.objects.iter().any(is_equation_number))?;
     let row = doc.table(StoryRef::Body, &table)?.rows.get(row)?;
-    let equation = row.cells.iter().flat_map(|c| &c.blocks).find_map(|b| match &**b {
+    row.cells.iter().flat_map(|c| &c.blocks).find_map(|b| match &**b {
         Block::Para(p) => p.objects.iter().find(|o| matches!(o, InlineObject::Equation { .. })),
         Block::Table(_) => None,
-    })?;
-    Some(format!("{} {}", number.plain_text(), equation.plain_text()).trim_end().to_string())
+    })
+}
+
+/// The number around the field at `field` in a line with its equation: from the last tab or
+/// equation before the field, without the spaces there, to the field and a bracket closing it.
+fn number_extent(p: &Paragraph, field: usize) -> std::ops::Range<usize> {
+    let before = p.text.get(..field).unwrap_or_default();
+    let after_tab = before.rfind('\t').map_or(0, |i| i.saturating_add(1));
+    let equations = p.objects_with_offsets().filter(|(o, obj)| *o < field && matches!(obj, InlineObject::Equation { .. }));
+    let after_equation = equations.last().map_or(0, |(o, _)| o.saturating_add(OBJ.len_utf8()));
+    let from = after_tab.max(after_equation);
+    let label = p.text.get(from..field).unwrap_or_default();
+    let start = from.saturating_add(label.len().saturating_sub(label.trim_start().len()));
+    let end = field.saturating_add(OBJ.len_utf8());
+    let closing = p.text.get(end..).and_then(|rest| rest.chars().next()).filter(|c| matches!(c, ')' | ']'));
+    start..end.saturating_add(closing.map_or(0, char::len_utf8))
+}
+
+/// Do the offsets `a` and `b` of `p` have only bookmark marks between them?
+pub(crate) fn same_place(p: &Paragraph, a: usize, b: usize) -> bool {
+    let (from, to) = (a.min(b), a.max(b));
+    let marks = p
+        .objects_with_offsets()
+        .filter(|(o, obj)| (from..to).contains(o) && matches!(obj, InlineObject::BookmarkStart { .. } | InlineObject::BookmarkEnd { .. }))
+        .count();
+    marks.saturating_mul(OBJ.len_utf8()) == to.saturating_sub(from)
 }
 
 /// Is `o` a `SEQ Equation` field?
